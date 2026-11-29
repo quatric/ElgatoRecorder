@@ -44,3 +44,11 @@ CI (`.github/workflows/release.yml`) builds macOS Universal 2 (10.9+), legacy Ma
 The USB request encodings and register map follow Linux's [cx231xx driver](https://codebrowser.dev/linux/linux/drivers/media/usb/cx231xx/). libusb is vendored under LGPL 2.1.
 
 The app icon is the Elgato Video Capture software's 256-pixel icon. The artwork belongs to its rights holder; check redistribution rights before publishing a release that includes it.
+
+
+---
+
+## Contact
+
+- Email: quatricsoftware@gmail.com
+- Discord: https://discord.gg/GDsUqK498S
