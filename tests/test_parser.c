@@ -86,5 +86,15 @@ int main(void)
 {
     run(5, -1, 4, 4); /* the first frame only gets the parser in sync */
     run(5, 2, 3, 4);  /* a short line drops its whole frame */
+
+    elgato_parser_t p;
+    if (elgato_parser_init(&p, on_frame, NULL) != 0 ||
+        elgato_parser_feed(&p, NULL, 0) != 0 ||
+        elgato_parser_feed(&p, NULL, 16) == 0) {
+        puts("FAIL: null/empty feed edge cases");
+        failures++;
+    }
+    elgato_parser_free(&p);
+
     return failures ? 1 : 0;
 }

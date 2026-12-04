@@ -499,7 +499,8 @@ static void rec_done(void *user, int ok, const char *path)
     char *copy = malloc(n);
     if (copy)
         memcpy(copy, path, n);
-    PostMessageW(G.wnd, WM_APP_RECDONE, (WPARAM)ok, (LPARAM)copy);
+    if (!PostMessageW(G.wnd, WM_APP_RECDONE, (WPARAM)ok, (LPARAM)copy))
+        free(copy);
 }
 
 static void toggle_record(void)
@@ -524,7 +525,8 @@ static void toggle_record(void)
         return;
     }
     set_recording_ui(1);
-    snprintf(msg, sizeof(msg), "Recording %s MPEG-2 to %s", deint ? "deinterlaced" : "interlaced", base_name(path));
+    snprintf(msg, sizeof(msg), "Recording %s %s to %s", deint ? "deinterlaced" : "interlaced",
+             q == 14 ? "lossless" : q >= 3 ? "H.264" : "MPEG-2", base_name(path));
     set_status(msg);
 }
 

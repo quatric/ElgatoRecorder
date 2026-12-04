@@ -182,15 +182,24 @@ static void spawn(const char *a, const char *b, const char *c)
 {
     pid_t pid = fork();
     if (pid == 0) {
-        setsid();
-        int nul = open("/dev/null", 2);
-        if (nul >= 0) {
-            dup2(nul, 1);
-            dup2(nul, 2);
+        pid_t grand = fork();
+        if (grand == 0) {
+            setsid();
+            int nul = open("/dev/null", 2);
+            if (nul >= 0) {
+                dup2(nul, 1);
+                dup2(nul, 2);
+                if (nul > 2)
+                    close(nul);
+            }
+            execlp(a, a, b, c, (char *)NULL);
+            _exit(127);
         }
-        execlp(a, a, b, c, (char *)NULL);
-        _exit(127);
+        _exit(0);
     }
+    if (pid > 0)
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+            ;
 }
 
 static void open_folder(void)
@@ -255,7 +264,8 @@ static void toggle_record(void)
         set_status(err);
         return;
     }
-    snprintf(msg, sizeof(msg), "Recording %s MPEG-2 to %s", G.deint ? "deinterlaced" : "interlaced", base_name(path));
+    snprintf(msg, sizeof(msg), "Recording %s %s to %s", G.deint ? "deinterlaced" : "interlaced",
+             G.quality == 14 ? "lossless" : G.quality >= 3 ? "H.264" : "MPEG-2", base_name(path));
     set_status(msg);
 }
 
@@ -728,7 +738,6 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--ntsc")) norm = ELGATO_NORM_NTSC;
     }
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGCHLD, SIG_IGN);
     if (load_x11() || !(G.dpy = p_XOpenDisplay(NULL))) {
         fprintf(stderr, "%s: cannot open an X display (libX11 and a running X11 or XWayland session are needed)\n",
                 APP_NAME);

@@ -42,13 +42,17 @@ static inline void monitor_ring_write(monitor_ring_t *m, const int16_t *s, int n
     }
     __atomic_store_n(&m->w, w, __ATOMIC_RELEASE);
     if (peak) {
-        if (pl > peak[0]) peak[0] = pl;
-        if (pr > peak[1]) peak[1] = pr;
+        int cur0 = __atomic_load_n(&peak[0], __ATOMIC_RELAXED);
+        while (pl > cur0 && !__atomic_compare_exchange_n(&peak[0], &cur0, pl, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            ;
+        int cur1 = __atomic_load_n(&peak[1], __ATOMIC_RELAXED);
+        while (pr > cur1 && !__atomic_compare_exchange_n(&peak[1], &cur1, pr, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            ;
     }
 }
 
 /* Starts the reader over (a new input, or after a long pause): silence until the cushion is back. */
-static inline void monitor_ring_restart(monitor_ring_t *m) { m->reset = 1; }
+static inline void monitor_ring_restart(monitor_ring_t *m) { __atomic_store_n(&m->reset, 1, __ATOMIC_RELEASE); }
 
 /* Fills n frames, interleaved 16-bit (out16) or planar float (L/R). gain 0 mutes but keeps the
  * reader moving. Returns 1 if anything audible was written. */
@@ -60,8 +64,7 @@ static inline int monitor_ring_read(monitor_ring_t *m, uint32_t target, int16_t 
     int i = 0, any = 0;
     if (target > m->size / 4)
         target = m->size / 4;
-    if (m->reset || avail > m->size) { /* restarted, or the writer lapped us */
-        m->reset = 0;
+    if (__atomic_exchange_n(&m->reset, 0, __ATOMIC_ACQ_REL) || avail > m->size) { /* restarted, or the writer lapped us */
         m->primed = 0;
         r = w;
         avail = 0;

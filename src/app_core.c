@@ -117,14 +117,18 @@ static void frame_cb(const elgato_frame_t *f, void *user)
     }
     pthread_mutex_unlock(&a->rec_lock);
 
-    if (!a->preview)
+    if (!__atomic_load_n(&a->preview, __ATOMIC_ACQUIRE))
         return;
+    pthread_mutex_lock(&a->frame_lock);
+    int yuyv = a->yuyv;
+    pthread_mutex_unlock(&a->frame_lock);
+    int deint = __atomic_load_n(&a->deinterlace, __ATOMIC_ACQUIRE);
     const size_t stride = (size_t)f->width * 2;
-    if (a->yuyv) {
+    if (yuyv) {
         uint8_t *d = (uint8_t *)a->spare;
         for (int y = 0; y < f->height; y++, d += stride) {
             const uint8_t *s = f->data + (size_t)y * stride;
-            if (a->deinterlace && y + 1 < f->height) {
+            if (deint && y + 1 < f->height) {
                 for (size_t i = 0; i < stride; i++)
                     d[i] = (uint8_t)((s[i] + s[i + stride] + 1) >> 1);
             } else {
@@ -134,7 +138,7 @@ static void frame_cb(const elgato_frame_t *f, void *user)
     } else
     for (int y = 0; y < f->height; y++) {
         const uint8_t *s = f->data + (size_t)y * stride;
-        if (a->deinterlace && y + 1 < f->height) {
+        if (deint && y + 1 < f->height) {
             /* preview only: line blend, cheap and removes combing on motion */
             const uint8_t *n = s + stride;
             for (size_t i = 0; i < stride; i++)
@@ -148,10 +152,12 @@ static void frame_cb(const elgato_frame_t *f, void *user)
         }
     }
     pthread_mutex_lock(&a->frame_lock);
-    uint32_t *t = a->rgb;
-    a->rgb = a->spare;
-    a->spare = t;
-    a->seq++;
+    if (a->yuyv == yuyv) {
+        uint32_t *t = a->rgb;
+        a->rgb = a->spare;
+        a->spare = t;
+        a->seq++;
+    }
     pthread_mutex_unlock(&a->frame_lock);
 }
 
@@ -215,7 +221,8 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 static void output_cb(int16_t *out, int frames, void *user)
 {
     app_t *a = user;
-    monitor_ring_read(&a->ring, (uint32_t)a->audio_rate * 100 / 1000, out, NULL, NULL, frames, a->monitor ? 1.0f : 0.0f);
+    float gain = __atomic_load_n(&a->monitor, __ATOMIC_ACQUIRE) ? 1.0f : 0.0f;
+    monitor_ring_read(&a->ring, (uint32_t)a->audio_rate * 100 / 1000, out, NULL, NULL, frames, gain);
 }
 
 void app_peaks(app_t *a, double db[2])
@@ -228,7 +235,7 @@ void app_peaks(app_t *a, double db[2])
     }
 }
 
-void app_set_monitor(app_t *a, int on) { a->monitor = on; }
+void app_set_monitor(app_t *a, int on) { __atomic_store_n(&a->monitor, on ? 1 : 0, __ATOMIC_RELEASE); }
 const char *app_audio_problem(app_t *a) { return a->audio_problem[0] ? a->audio_problem : NULL; }
 
 /* (Re)starts the audio input from the box or, if selected, the computer's Line In. */
@@ -237,7 +244,9 @@ static void start_audio(app_t *a)
     int r;
     a->audio_problem[0] = 0;
     if ((r = elgato_audio_start(a->dev, audio_cb, a, &a->audio_rate)) == 0) {
+        pthread_mutex_lock(&a->rec_lock);
         a->audio_ok = 1;
+        pthread_mutex_unlock(&a->rec_lock);
         monitor_ring_restart(&a->ring);
         if (!a->out) {
             a->out = sa_output_start(a->audio_rate, output_cb, a);
@@ -284,19 +293,27 @@ app_t *app_open(elgato_input_t input, elgato_norm_t norm, char *err, int errlen)
         const char *hint = "app.";
 #endif
 #ifdef _WIN32
-        if (r == ELGATO_ERR_NO_DRIVER)
-            snprintf(err, (size_t)errlen,
-                     "%s.\n\nThe Elgato driver (WinUSB, or libusbK on Windows XP to 8.0) needs to be installed for it. "
-                     "This takes a few seconds and needs administrator rights.",
-                     elgato_strerror(r));
-        else
+        if (r == ELGATO_ERR_NO_DRIVER) {
+            if (err && errlen > 0)
+                snprintf(err, (size_t)errlen,
+                         "%s.\n\nThe Elgato driver (WinUSB, or libusbK on Windows XP to 8.0) needs to be installed for it. "
+                         "This takes a few seconds and needs administrator rights.",
+                         elgato_strerror(r));
+        } else
 #endif
-        snprintf(err, (size_t)errlen, "%s.\n\nCheck that the device is plugged in and not in use by another %s",
-                 elgato_strerror(r), hint);
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "%s.\n\nCheck that the device is plugged in and not in use by another %s",
+                     elgato_strerror(r), hint);
         elgato_close(dev);
         return NULL;
     }
     app_t *a = calloc(1, sizeof(*a));
+    if (!a) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
+        elgato_close(dev);
+        return NULL;
+    }
     a->dev = dev;
     for (int i = 0; i < 5; i++)
         a->pic[i] = pic_default[i];
@@ -314,9 +331,16 @@ app_t *app_open(elgato_input_t input, elgato_norm_t norm, char *err, int errlen)
     pthread_mutex_init(&a->rec_lock, NULL);
     pthread_mutex_init(&a->cc_lock, NULL);
     pthread_mutex_init(&a->cc_log_lock, NULL);
+    if (!a->rgb || !a->spare || !a->blend) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
+        app_close(a);
+        return NULL;
+    }
 
     if ((r = elgato_start(dev, frame_cb, a))) {
-        snprintf(err, (size_t)errlen, "Video streaming failed: %s", elgato_strerror(r));
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "Video streaming failed: %s", elgato_strerror(r));
         app_close(a);
         return NULL;
     }
@@ -366,7 +390,7 @@ void app_set_picture(app_t *a, int i, int v)
     }
 }
 int app_get_picture(app_t *a, int i) { return i < 0 || i > 4 ? 0 : a->pic[i]; }
-void app_set_deinterlace(app_t *a, int on) { a->deinterlace = on; }
+void app_set_deinterlace(app_t *a, int on) { __atomic_store_n(&a->deinterlace, on ? 1 : 0, __ATOMIC_RELEASE); }
 
 /* ---- line 21 and closed captions ---- */
 
@@ -422,9 +446,9 @@ int app_caption_read(app_t *a, uint64_t *cursor, char *line, int len)
     pthread_mutex_unlock(&a->cc_log_lock);
     return got;
 }
-void app_set_preview(app_t *a, int on) { a->preview = on != 0; }
-int app_preview(app_t *a) { return a->preview; }
-void app_set_widescreen(app_t *a, int on) { a->widescreen = on; }
+void app_set_preview(app_t *a, int on) { __atomic_store_n(&a->preview, on != 0, __ATOMIC_RELEASE); }
+int app_preview(app_t *a) { return __atomic_load_n(&a->preview, __ATOMIC_ACQUIRE); }
+void app_set_widescreen(app_t *a, int on) { __atomic_store_n(&a->widescreen, on ? 1 : 0, __ATOMIC_RELEASE); }
 
 /* ---- files ---- */
 
@@ -656,6 +680,11 @@ int app_record_start(app_t *a, const char *folder, int quality, int deinterlace,
 int app_record_start_codec(app_t *a, const char *folder, int codec, int level, int deinterlace, char *path,
                            int pathlen, char *err, int errlen)
 {
+    if (app_is_recording(a)) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "already recording");
+        return -1;
+    }
     static const int kbps[] = { 6000, 8000, 9500 };
     int quality = level < 0 ? 0 : level > 2 ? 2 : level;
     int h = level < 0 ? 0 : level >= REC_H264_LEVELS ? REC_H264_LEVELS - 1 : level;
@@ -709,26 +738,25 @@ static void *stop_thread(void *arg)
 
 void app_record_stop(app_t *a, app_done_cb done, void *user)
 {
-    stop_job_t *j = calloc(1, sizeof(*j));
+    char rec_path[1024];
     pthread_mutex_lock(&a->rec_lock);
     recorder_t *rec = a->rec;
     a->rec = NULL;
-    if (j)
-        snprintf(j->path, sizeof(j->path), "%s", a->rec_path);
+    snprintf(rec_path, sizeof(rec_path), "%s", a->rec_path);
     pthread_mutex_unlock(&a->rec_lock);
-    if (!rec) {
-        free(j);
+    if (!rec)
         return;
-    }
+    stop_job_t *j = calloc(1, sizeof(*j));
     if (!j) { /* out of memory: still close the file */
         int ok = rec_close(rec) == 0;
         if (done)
-            done(user, ok, "");
+            done(user, ok, rec_path);
         return;
     }
     j->rec = rec;
     j->done = done;
     j->user = user;
+    snprintf(j->path, sizeof(j->path), "%s", rec_path);
     pthread_t t;
     if (pthread_create(&t, NULL, stop_thread, j) == 0)
         pthread_detach(t);
@@ -885,8 +913,11 @@ static void png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t l
     be32(h, len);
     memcpy(h + 4, type, 4);
     fwrite(h, 1, 8, f);
-    fwrite(data, 1, len, f);
-    uint32_t c = crc32_update(crc32_update(0, (const uint8_t *)type, 4), data, len);
+    uint32_t c = crc32_update(0, (const uint8_t *)type, 4);
+    if (len && data) {
+        fwrite(data, 1, len, f);
+        c = crc32_update(c, data, len);
+    }
     be32(h, c);
     fwrite(h, 1, 4, f);
 }
@@ -941,17 +972,19 @@ static int write_png(const char *path, const uint8_t *rgb, int w, int h)
 int app_snapshot(app_t *a, const char *folder, char *path, int pathlen, char *err, int errlen)
 {
     /* 720 BT.601 samples span a 4:3 picture: resample to square pixels (or stretch to 16:9) */
-    if (!a->preview) {
-        snprintf(err, (size_t)errlen, "Turn the preview on to save a snapshot.");
+    if (!__atomic_load_n(&a->preview, __ATOMIC_ACQUIRE)) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "Turn the preview on to save a snapshot.");
         return -1;
     }
-    const int oh = a->h, ow = a->widescreen ? oh * 16 / 9 / 2 * 2 : a->pal ? 768 : 640;
+    const int oh = a->h, ow = __atomic_load_n(&a->widescreen, __ATOMIC_ACQUIRE) ? oh * 16 / 9 / 2 * 2 : a->pal ? 768 : 640;
     uint32_t *src = malloc((size_t)a->w * a->h * 4);
     uint8_t *dst = malloc((size_t)ow * oh * 3);
     uint64_t seq = (uint64_t)-1;
     if (!src || !dst) {
         free(src), free(dst);
-        snprintf(err, (size_t)errlen, "out of memory");
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
         return -1;
     }
     app_get_frame(a, src, &seq);
@@ -973,7 +1006,7 @@ int app_snapshot(app_t *a, const char *folder, char *path, int pathlen, char *er
     make_dir(folder);
     app_timestamped_path(folder, "png", path, pathlen);
     int r = write_png(path, dst, ow, oh);
-    if (r)
+    if (r && err && errlen > 0)
         snprintf(err, (size_t)errlen, "Cannot write %s", path);
     free(src);
     free(dst);

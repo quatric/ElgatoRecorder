@@ -139,6 +139,10 @@ static void end_field(elgato_parser_t *p)
 
 int elgato_parser_feed(elgato_parser_t *p, const uint8_t *data, size_t len)
 {
+    if (!len)
+        return 0;
+    if (!data)
+        return ELGATO_ERR_NO_MEMORY;
     size_t n = p->tail + len;
     if (n + 16 > p->cap) {
         uint8_t *nb = realloc(p->buf, n + 4096);
@@ -396,6 +400,8 @@ static int route_input(elgato_t *dev, int composite)
 
 int elgato_init(elgato_t *dev, elgato_input_t input, elgato_norm_t norm)
 {
+    if (!dev)
+        return ELGATO_ERR_NO_DEVICE;
     if (norm == ELGATO_NORM_PAL)
         return ELGATO_ERR_NORM;
     int r = libusb_claim_interface(dev->h, CONTROL_IFACE);
@@ -608,7 +614,7 @@ void elgato_close(elgato_t *dev)
 static void *event_thread(void *arg)
 {
     elgato_t *dev = arg;
-    while (!dev->thread_quit) {
+    while (!__atomic_load_n(&dev->thread_quit, __ATOMIC_ACQUIRE)) {
         struct timeval tv = { 0, 100000 };
         libusb_handle_events_timeout_completed(dev->ctx, &tv, NULL);
     }
@@ -618,6 +624,7 @@ static void *event_thread(void *arg)
 static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
 {
     iso_stream_t *s = xfer->user_data;
+    int running = __atomic_load_n(&s->running, __ATOMIC_ACQUIRE);
     if (xfer->status == LIBUSB_TRANSFER_COMPLETED) {
         size_t n = 0;
         for (int i = 0; i < xfer->num_iso_packets; i++) {
@@ -630,59 +637,75 @@ static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
             memcpy(s->join + n, libusb_get_iso_packet_buffer_simple(xfer, (unsigned)i), len);
             n += len;
         }
-        if (n && s->running)
+        if (n && running)
             s->sink(s->owner, s->join, n);
     } else if (xfer->status != LIBUSB_TRANSFER_CANCELLED) {
         dbg(0, "isochronous transfer on endpoint 0x%02x ended with status %d", s->ep, xfer->status);
     }
-    if (s->running && xfer->status != LIBUSB_TRANSFER_NO_DEVICE && libusb_submit_transfer(xfer) == 0)
+    if (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && xfer->status != LIBUSB_TRANSFER_NO_DEVICE &&
+        libusb_submit_transfer(xfer) == 0)
         return;
     __atomic_sub_fetch(&s->active, 1, __ATOMIC_SEQ_CST);
 }
 
+static void stop_event_thread(elgato_t *dev)
+{
+    if (!__atomic_load_n(&dev->video.running, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&dev->audio.running, __ATOMIC_ACQUIRE) && dev->thread_started) {
+        __atomic_store_n(&dev->thread_quit, 1, __ATOMIC_RELEASE);
+        pthread_join(dev->thread, NULL);
+        dev->thread_started = 0;
+    }
+}
+
 static void stream_stop(elgato_t *dev, iso_stream_t *s)
 {
-    if (!s->running && !s->active)
+    if (!__atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && !__atomic_load_n(&s->active, __ATOMIC_SEQ_CST)) {
+        stop_event_thread(dev);
         return;
-    s->running = 0;
+    }
+    __atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_XFERS; i++)
         if (s->xfers[i])
             libusb_cancel_transfer(s->xfers[i]);
     /* the event thread reaps the cancelled transfers */
     for (int t = 0; t < 2000 && __atomic_load_n(&s->active, __ATOMIC_SEQ_CST) > 0; t++)
         msleep(1);
-    for (int i = 0; i < NUM_XFERS; i++) {
-        if (s->xfers[i])
-            libusb_free_transfer(s->xfers[i]);
-        free(s->bufs[i]);
-        s->xfers[i] = NULL;
-        s->bufs[i] = NULL;
+    int still_active = __atomic_load_n(&s->active, __ATOMIC_SEQ_CST);
+    if (still_active > 0) {
+        dbg(0, "timed out waiting for %d transfers on endpoint 0x%02x to cancel", still_active, s->ep);
+    } else {
+        for (int i = 0; i < NUM_XFERS; i++) {
+            if (s->xfers[i])
+                libusb_free_transfer(s->xfers[i]);
+            free(s->bufs[i]);
+            s->xfers[i] = NULL;
+            s->bufs[i] = NULL;
+        }
+        free(s->join);
+        s->join = NULL;
     }
-    free(s->join);
-    s->join = NULL;
-    s->active = 0;
     libusb_set_interface_alt_setting(dev->h, s->iface, 0);
-    if (!dev->video.running && !dev->audio.running && dev->thread_started) {
-        dev->thread_quit = 1;
-        pthread_join(dev->thread, NULL);
-        dev->thread_started = 0;
-    }
+    stop_event_thread(dev);
 }
 
 /* The alternate setting and the bridge's endpoint enables are already set; queue the transfers. */
 static int stream_start(elgato_t *dev, iso_stream_t *s)
 {
     int r = 0;
-    if (!dev->thread_started) {
-        dev->thread_quit = 0;
-        if (pthread_create(&dev->thread, NULL, event_thread, dev))
-            return ELGATO_ERR_NO_MEMORY;
-        dev->thread_started = 1;
-    }
     s->join = malloc((size_t)s->psize * PACKETS);
     if (!s->join)
         return ELGATO_ERR_NO_MEMORY;
-    s->running = 1;
+    if (!dev->thread_started) {
+        __atomic_store_n(&dev->thread_quit, 0, __ATOMIC_RELEASE);
+        if (pthread_create(&dev->thread, NULL, event_thread, dev)) {
+            free(s->join);
+            s->join = NULL;
+            return ELGATO_ERR_NO_MEMORY;
+        }
+        dev->thread_started = 1;
+    }
+    __atomic_store_n(&s->running, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_XFERS; i++) {
         s->xfers[i] = libusb_alloc_transfer(PACKETS);
         s->bufs[i] = malloc((size_t)s->psize * PACKETS);
@@ -692,11 +715,12 @@ static int stream_start(elgato_t *dev, iso_stream_t *s)
         }
         libusb_fill_iso_transfer(s->xfers[i], dev->h, s->ep, s->bufs[i], s->psize * PACKETS, PACKETS, iso_cb, s, 0);
         libusb_set_iso_packet_lengths(s->xfers[i], (unsigned)s->psize);
+        __atomic_add_fetch(&s->active, 1, __ATOMIC_SEQ_CST);
         if ((r = libusb_submit_transfer(s->xfers[i]))) {
+            __atomic_sub_fetch(&s->active, 1, __ATOMIC_SEQ_CST);
             dbg(0, "submit transfer on endpoint 0x%02x: %s", s->ep, libusb_strerror(r));
             break;
         }
-        __atomic_add_fetch(&s->active, 1, __ATOMIC_SEQ_CST);
     }
     if (r)
         stream_stop(dev, s);

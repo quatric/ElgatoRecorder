@@ -353,11 +353,16 @@ int main(int argc, char **argv)
         r = elgato_audio_start(dev, on_audio, &wav, &rate);
         if (r) {
             fprintf(stderr, "elgato-capture: cannot start audio: %s\n", elgato_strerror(r));
+            fclose(wav.f);
+            pthread_mutex_destroy(&wav.lock);
+            cc608_free(g_cc);
             elgato_close(dev);
             return 1;
         }
     } else if (audio_only) {
         fprintf(stderr, "elgato-capture: --audio-only needs -a FILE.wav\n");
+        pthread_mutex_destroy(&wav.lock);
+        cc608_free(g_cc);
         elgato_close(dev);
         return 2;
     }
@@ -369,7 +374,10 @@ int main(int argc, char **argv)
         pthread_mutex_lock(&wav.lock);
         wav_header(wav.f, rate, wav.bytes);
         fclose(wav.f);
+        pthread_mutex_unlock(&wav.lock);
+        pthread_mutex_destroy(&wav.lock);
         fprintf(stderr, "elgato-capture: %.1f s of audio written\n", wav.bytes / (rate * 4.0));
+        cc608_free(g_cc);
         elgato_close(dev);
         return 0;
     }
@@ -412,6 +420,19 @@ int main(int argc, char **argv)
     r = elgato_start(dev, on_frame, &q);
     if (r) {
         fprintf(stderr, "elgato-capture: cannot start streaming: %s\n", elgato_strerror(r));
+        if (wav.f) {
+            elgato_audio_stop(dev);
+            fclose(wav.f);
+        }
+        pthread_mutex_destroy(&wav.lock);
+        if (out != stdout)
+            fclose(out);
+        for (int i = 0; i < QUEUE_LEN; i++)
+            free(q.slots[i]);
+        free(planar);
+        pthread_mutex_destroy(&q.lock);
+        pthread_cond_destroy(&q.cond);
+        cc608_free(g_cc);
         elgato_close(dev);
         return 1;
     }
@@ -461,13 +482,22 @@ int main(int argc, char **argv)
         pthread_mutex_lock(&wav.lock);
         wav_header(wav.f, rate, wav.bytes);
         fclose(wav.f);
+        pthread_mutex_unlock(&wav.lock);
         fprintf(stderr, "elgato-capture: %.1f s of audio written\n", wav.bytes / (rate * 4.0));
     }
+    pthread_mutex_destroy(&wav.lock);
     fflush(out);
     if (out != stdout)
         fclose(out);
     fprintf(stderr, "elgato-capture: %ld frames written, %llu dropped by writer\n", written,
             (unsigned long long)q.dropped);
+    for (int i = 0; i < QUEUE_LEN; i++)
+        free(q.slots[i]);
+    free(planar);
+    free(frame);
+    pthread_mutex_destroy(&q.lock);
+    pthread_cond_destroy(&q.cond);
+    cc608_free(g_cc);
     elgato_close(dev);
     return 0;
 }

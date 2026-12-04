@@ -388,23 +388,32 @@ static void *capture_thread(void *arg)
     in->ok = 1;
     SetEvent(in->ready);
 
-    while (!in->quit) {
+    while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         Sleep(5);
         UINT32 avail = 0;
-        while (!in->quit && SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(cc, &avail)) && avail) {
+        while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE) &&
+               SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(cc, &avail)) && avail) {
             BYTE *data;
             UINT32 frames;
             DWORD flags;
             if (FAILED(IAudioCaptureClient_GetBuffer(cc, &data, &frames, &flags, NULL, NULL)))
                 break;
-            if (in->native) {
-                const int16_t *pcm = native_convert(in, data, frames, flags & AUDCLNT_BUFFERFLAGS_SILENT);
-                if (pcm)
-                    in->cb(pcm, (int)frames, in->user);
-            } else {
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
-                    memset(data, 0, (size_t)frames * 4);
-                in->cb((const int16_t *)(const void *)data, (int)frames, in->user);
+            if (frames) {
+                if (in->native) {
+                    const int16_t *pcm = native_convert(in, data, frames, flags & AUDCLNT_BUFFERFLAGS_SILENT);
+                    if (pcm)
+                        in->cb(pcm, (int)frames, in->user);
+                } else if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+                    static const int16_t zeros[2048] = { 0 };
+                    UINT32 left = frames;
+                    while (left) {
+                        UINT32 chunk = left > 1024 ? 1024 : left;
+                        in->cb(zeros, (int)chunk, in->user);
+                        left -= chunk;
+                    }
+                } else {
+                    in->cb((const int16_t *)(const void *)data, (int)frames, in->user);
+                }
             }
             IAudioCaptureClient_ReleaseBuffer(cc, frames);
         }
@@ -456,7 +465,7 @@ void sa_input_stop(sa_input_t *in)
 {
     if (!in)
         return;
-    in->quit = 1;
+    __atomic_store_n(&in->quit, 1, __ATOMIC_RELEASE);
     pthread_join(in->thread, NULL);
     CloseHandle(in->ready);
     free(in->conv);
@@ -477,6 +486,7 @@ struct sa_output {
     sa_output_cb cb;
     void *user;
     volatile int quit;
+    int thread_started;
     pthread_t thread;
 };
 
@@ -484,7 +494,7 @@ static void *playback_thread(void *arg)
 {
     sa_output_t *out = arg;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    while (!out->quit) {
+    while (!__atomic_load_n(&out->quit, __ATOMIC_ACQUIRE)) {
         for (int i = 0; i < OUT_BUFS; i++) {
             WAVEHDR *h = &out->hdr[i];
             if (h->dwUser && !(h->dwFlags & WHDR_DONE))
@@ -525,6 +535,7 @@ sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
         sa_output_stop(out);
         return NULL;
     }
+    out->thread_started = 1;
     return out;
 }
 
@@ -532,8 +543,8 @@ void sa_output_stop(sa_output_t *out)
 {
     if (!out)
         return;
-    if (out->thread) {
-        out->quit = 1;
+    if (out->thread_started) {
+        __atomic_store_n(&out->quit, 1, __ATOMIC_RELEASE);
         SetEvent(out->event);
         pthread_join(out->thread, NULL);
     }

@@ -202,14 +202,16 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
                               PIPE_TYPE_BYTE | PIPE_WAIT, 1, 1 << 20, 0, 0, NULL);
     if (r->afd == INVALID_HANDLE_VALUE) {
         r->afd = NULL;
-        snprintf(err, (size_t)errlen, "cannot create the audio pipe (error %lu)", GetLastError());
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "cannot create the audio pipe (error %lu)", GetLastError());
         return -1;
     }
 
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     HANDLE vread = NULL, nul;
     if (!CreatePipe(&vread, &r->vfd, &sa, 1 << 20)) {
-        snprintf(err, (size_t)errlen, "cannot create the video pipe (error %lu)", GetLastError());
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "cannot create the video pipe (error %lu)", GetLastError());
         return -1;
     }
     SetHandleInformation(r->vfd, HANDLE_FLAG_INHERIT, 0);
@@ -236,7 +238,8 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     if (nul != INVALID_HANDLE_VALUE)
         CloseHandle(nul);
     if (!ok) {
-        snprintf(err, (size_t)errlen, "cannot start %s (error %lu)", ffmpeg, e);
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "cannot start %s (error %lu)", ffmpeg, e);
         return -1;
     }
     CloseHandle(pi.hThread);
@@ -324,11 +327,13 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     int vp[2], ap[2];
     snprintf(audio_arg, audio_len, "pipe:3");
     if (pipe(vp)) {
-        snprintf(err, (size_t)errlen, "pipe: %s", strerror(errno));
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "pipe: %s", strerror(errno));
         return -1;
     }
     if (pipe(ap)) {
-        snprintf(err, (size_t)errlen, "pipe: %s", strerror(errno));
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "pipe: %s", strerror(errno));
         close(vp[0]);
         close(vp[1]);
         return -1;
@@ -365,7 +370,8 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     close(vp[0]);
     close(ap[0]);
     if (rc) {
-        snprintf(err, (size_t)errlen, "cannot start %s: %s", ffmpeg, strerror(rc));
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "cannot start %s: %s", ffmpeg, strerror(rc));
         close(vp[1]);
         close(ap[1]);
         return -1;
@@ -418,6 +424,11 @@ static void *video_writer(void *arg)
     const double fps = r->o.pal ? 25.0 : 30000.0 / 1001.0;
     int have_frame = 0;
 
+    if (!frame || !planar) {
+        __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
+        goto out;
+    }
+
     for (;;) {
         pthread_mutex_lock(&r->lock);
         while (!r->vcount && !r->closing)
@@ -457,7 +468,7 @@ static void *video_writer(void *arg)
         int copies = 1;
         do {
             if (write_all(r, r->vfd, "FRAME\n", 6) || write_all(r, r->vfd, planar, r->frame_bytes)) {
-                r->failed = 1;
+                __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
                 goto out;
             }
             pthread_mutex_lock(&r->lock);
@@ -485,7 +496,7 @@ static void *audio_writer(void *arg)
     recorder_t *r = arg;
     uint8_t buf[8192];
     if (connect_audio_pipe(r))
-        r->failed = 1;
+        __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
     for (;;) {
         pthread_mutex_lock(&r->lock);
         while (!r->acount && !r->closing)
@@ -501,10 +512,10 @@ static void *audio_writer(void *arg)
         r->acount -= n;
         pthread_mutex_unlock(&r->lock);
 
-        if (r->failed)
+        if (__atomic_load_n(&r->failed, __ATOMIC_ACQUIRE))
             continue; /* keep draining so the ring never fills */
         if (write_all(r, r->afd, buf, n)) {
-            r->failed = 1;
+            __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
             continue;
         }
         pthread_mutex_lock(&r->lock);
@@ -529,20 +540,31 @@ const char *rec_extension(rec_codec_t codec)
 
 recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, int errlen)
 {
+    if (!path || !opts || opts->width <= 0 || opts->height <= 0 || (opts->width & 1)) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "invalid recording options");
+        return NULL;
+    }
     const char *ffmpeg = rec_find_ffmpeg();
     if (!ffmpeg) {
-        snprintf(err, (size_t)errlen,
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen,
 #ifdef _WIN32
-                 "ffmpeg.exe not found (it ships next to this program; or put one on PATH, or set ELGATO_FFMPEG)"
+                     "ffmpeg.exe not found (it ships next to this program; or put one on PATH, or set ELGATO_FFMPEG)"
 #elif defined(__APPLE__)
-                 "ffmpeg not found (it ships inside ElgatoRecorder.app; or brew install ffmpeg, or set ELGATO_FFMPEG)"
+                     "ffmpeg not found (it ships inside ElgatoRecorder.app; or brew install ffmpeg, or set ELGATO_FFMPEG)"
 #else
-                 "ffmpeg not found (install the ffmpeg package, or set ELGATO_FFMPEG)"
+                     "ffmpeg not found (install the ffmpeg package, or set ELGATO_FFMPEG)"
 #endif
-        );
+            );
         return NULL;
     }
     recorder_t *r = calloc(1, sizeof(*r));
+    if (!r) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
+        return NULL;
+    }
     r->o = *opts;
     if (!r->o.video_kbps)
         r->o.video_kbps = 8000;
@@ -678,13 +700,34 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
     char hdr[128];
     int hl = snprintf(hdr, sizeof(hdr), "YUV4MPEG2 W%d H%d %s It %s C422\n", r->o.width, r->o.height,
                       r->o.pal ? "F25:1" : "F30000:1001", r->o.pal ? "A59:54" : "A10:11");
-    write_all(r, r->vfd, hdr, (size_t)hl);
+    if (write_all(r, r->vfd, hdr, (size_t)hl) < 0)
+        __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
 
     pthread_mutex_init(&r->lock, NULL);
     pthread_cond_init(&r->cond, NULL);
-    for (int i = 0; i < VQUEUE; i++)
+    int oom = 0;
+    for (int i = 0; i < VQUEUE; i++) {
         r->vq[i] = malloc(r->frame_bytes);
+        if (!r->vq[i])
+            oom = 1;
+    }
     r->aring = malloc(ARING);
+    if (!r->aring)
+        oom = 1;
+    if (oom) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
+        close_pipe(&r->vfd);
+        close_pipe(&r->afd);
+        wait_child(r);
+        for (int i = 0; i < VQUEUE; i++)
+            free(r->vq[i]);
+        free(r->aring);
+        pthread_mutex_destroy(&r->lock);
+        pthread_cond_destroy(&r->cond);
+        free(r);
+        return NULL;
+    }
     pthread_create(&r->vthread, NULL, video_writer, r);
     pthread_create(&r->athread, NULL, audio_writer, r);
     return r;
@@ -709,6 +752,8 @@ void rec_video(recorder_t *r, const uint8_t *yuyv)
 
 void rec_audio(recorder_t *r, const int16_t *samples, int frames)
 {
+    if (!r || !samples || frames <= 0)
+        return;
     size_t bytes = (size_t)frames * 4;
     const uint8_t *p = (const uint8_t *)samples;
     pthread_mutex_lock(&r->lock);
@@ -742,7 +787,7 @@ int rec_close(recorder_t *r)
     pthread_join(r->vthread, NULL);
     pthread_join(r->athread, NULL);
 
-    int ok = wait_child(r) == 0 && !r->failed;
+    int ok = wait_child(r) == 0 && !__atomic_load_n(&r->failed, __ATOMIC_ACQUIRE);
     if (r->dropped || r->repeated)
         fprintf(stderr, "recorder: %llu frames dropped, %llu repeated to keep A/V sync\n",
                 (unsigned long long)r->dropped, (unsigned long long)r->repeated);
