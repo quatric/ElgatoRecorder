@@ -148,6 +148,8 @@ static struct {
     int finishing;
     int done_flag, done_ok;
     char done_path[1100];
+    int upd_status_flag;
+    char upd_status[600];
     unsigned long last_click;
 } G = { .deint = 1, .preview = 1, .monitor = 1, .quality = 1, .mu = PTHREAD_MUTEX_INITIALIZER };
 
@@ -702,6 +704,14 @@ static int ask_update(const char *text)
     return -1;
 }
 
+static void set_status_async(const char *s)
+{
+    pthread_mutex_lock(&G.mu);
+    snprintf(G.upd_status, sizeof(G.upd_status), "%s", s ? s : "");
+    G.upd_status_flag = 1;
+    pthread_mutex_unlock(&G.mu);
+}
+
 static void *update_thread(void *unused)
 {
     (void)unused;
@@ -715,13 +725,13 @@ static void *update_thread(void *unused)
     int yes = ask_update(text);
     if (yes < 0) {
         snprintf(text, sizeof(text), "%s %s is out: %s", u.app, u.tag, page);
-        set_status(text);
+        set_status_async(text);
     } else if (yes) {
-        set_status("Downloading the update...");
+        set_status_async("Downloading the update...");
         if (upd_install(&u, err, sizeof(err)) == 0)
             __atomic_store_n(&G.finishing, -1, __ATOMIC_SEQ_CST); /* quit; the swap waits for the exit */
         else
-            set_status(err);
+            set_status_async(err);
     }
     return NULL;
 }
@@ -816,7 +826,7 @@ int main(int argc, char **argv)
             p_XNextEvent(G.dpy, &e);
             handle(&e);
         }
-        if (G.finishing == -1) {
+        if (__atomic_load_n(&G.finishing, __ATOMIC_SEQ_CST) == -1) {
             if (app_is_recording(G.app))
                 set_status("Finishing the recording before quitting...");
             break;
@@ -832,6 +842,10 @@ int main(int argc, char **argv)
         if (G.frame && app_get_frame(G.app, G.frame, &G.seq))
             G.dirty_picture = 1;
         pthread_mutex_lock(&G.mu);
+        if (G.upd_status_flag) {
+            G.upd_status_flag = 0;
+            set_status(G.upd_status);
+        }
         if (G.done_flag) {
             G.done_flag = 0;
             G.finishing = 0;

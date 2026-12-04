@@ -14,6 +14,7 @@ int main(void)
     assert(!upd_tag_from_url("https://github.com/quatric/X/releases", tag, sizeof tag));
     assert(!upd_tag_from_url("https://github.com/quatric/X/releases/tag/v1;rm", tag, sizeof tag));
     assert(upd_asset_name("X", name, sizeof name) && strstr(name, "X-") == name);
+    assert(!upd_check(NULL, NULL));
     puts("updater ok");
     return 0;
 }

@@ -50,9 +50,11 @@ static const char *g_app;
     char err[256] = "";
     [d getBytes:&u length:sizeof u];
     int rc = upd_install(&u, err, sizeof err);
+    NSString *errStr = [NSString stringWithUTF8String:err];
+    if (!errStr)
+        errStr = @"Update failed.";
     [self performSelectorOnMainThread:@selector(installed:)
-                           withObject:[NSArray arrayWithObjects:[NSNumber numberWithInt:rc],
-                                                                [NSString stringWithUTF8String:err], d, nil]
+                           withObject:[NSArray arrayWithObjects:[NSNumber numberWithInt:rc], errStr, d, nil]
                         waitUntilDone:NO];
     [pool release];
 }
@@ -68,8 +70,11 @@ static const char *g_app;
     [[r objectAtIndex:2] getBytes:&u length:sizeof u];
     upd_page(&u, page, sizeof page);
     if (NSRunAlertPanel(@"Update failed", @"%@\n\nOpen the download page instead?", @"Open Page", @"Cancel", nil,
-                        [r objectAtIndex:1]) == NSAlertDefaultReturn)
-        [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[NSString stringWithUTF8String:page]]];
+                        [r objectAtIndex:1]) == NSAlertDefaultReturn) {
+        NSString *urlStr = [NSString stringWithUTF8String:page];
+        if (urlStr)
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:urlStr]];
+    }
 }
 
 @end
@@ -77,5 +82,5 @@ static const char *g_app;
 void upd_mac_start(const char *app)
 {
     g_app = app;
-    [NSThread detachNewThreadSelector:@selector(check:) toTarget:[[UpdaterUI alloc] init] withObject:nil];
+    [NSThread detachNewThreadSelector:@selector(check:) toTarget:[[[UpdaterUI alloc] init] autorelease] withObject:nil];
 }

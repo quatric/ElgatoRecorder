@@ -26,7 +26,7 @@ static int sa_parse(const char *text)
         return 0;
     char *end;
     double v = strtod(buf, &end);
-    if (end == buf || v < 0)
+    if (end == buf || !(v >= 0 && v < 1e9)) /* also rejects nan, and keeps the casts below in range */
         return -1;
     double minutes;
     if (*end == ':') { /* h:mm */

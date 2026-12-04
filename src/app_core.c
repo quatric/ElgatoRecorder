@@ -680,18 +680,14 @@ int app_record_start(app_t *a, const char *folder, int quality, int deinterlace,
 int app_record_start_codec(app_t *a, const char *folder, int codec, int level, int deinterlace, char *path,
                            int pathlen, char *err, int errlen)
 {
-    if (app_is_recording(a)) {
+    if (app_is_recording(a)) { /* a second recorder would replace the first, which would then never be closed */
         if (err && errlen > 0)
-            snprintf(err, (size_t)errlen, "already recording");
+            snprintf(err, (size_t)errlen, "Already recording");
         return -1;
     }
     static const int kbps[] = { 6000, 8000, 9500 };
     int quality = level < 0 ? 0 : level > 2 ? 2 : level;
     int h = level < 0 ? 0 : level >= REC_H264_LEVELS ? REC_H264_LEVELS - 1 : level;
-    if (app_is_recording(a)) { /* a second recorder would replace the first, which would then never be closed */
-        snprintf(err, (size_t)errlen, "Already recording");
-        return -1;
-    }
     make_dir(folder);
     app_timestamped_path(folder, rec_extension(codec), path, pathlen);
     recorder_opts_t o = {

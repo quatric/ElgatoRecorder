@@ -77,7 +77,7 @@ int upd_tag_from_url(const char *url, char *tag, size_t n)
 
 static int safe_name(const char *s)
 {
-    if (!*s)
+    if (!s || !*s)
         return 0;
     for (; *s; s++)
         if (!isalnum((unsigned char)*s))
@@ -137,6 +137,8 @@ static void asset_url(const upd_t *u, char *out, size_t n)
 static void say(char *err, int errlen, const char *fmt, ...)
 {
     va_list ap;
+    if (!err || errlen <= 0)
+        return;
     va_start(ap, fmt);
     vsnprintf(err, (size_t)errlen, fmt, ap);
     va_end(ap);
@@ -182,8 +184,14 @@ int upd_install(const upd_t *u, char *err, int errlen)
     FILE *f;
     int ok = 0;
     asset_url(u, url, sizeof url);
-    GetTempPathA(MAX_PATH, path);
-    snprintf(path + strlen(path), 64, "%s-update.exe", u->app);
+    {
+        DWORD tp = GetTempPathA(MAX_PATH, path);
+        if (!tp || tp >= MAX_PATH) {
+            say(err, errlen, "Cannot locate the temporary folder.");
+            return 1;
+        }
+        snprintf(path + tp, sizeof path - tp, "%s-update.exe", u->app);
+    }
     h = win_open(&s, url);
     if (!h) {
         say(err, errlen, "Could not reach GitHub.");
@@ -197,12 +205,16 @@ int upd_install(const upd_t *u, char *err, int errlen)
         want = 0;
     f = code == 200 ? fopen(path, "wb") : NULL;
     if (f) {
-        while (InternetReadFile(h, buf, sizeof buf, &got) && got) {
-            if (fwrite(buf, 1, got, f) != got)
+        BOOL rd = TRUE;
+        int werr = 0;
+        while ((rd = InternetReadFile(h, buf, sizeof buf, &got)) && got) {
+            if (fwrite(buf, 1, got, f) != got) {
+                werr = 1;
                 break;
+            }
             total += got;
         }
-        ok = fclose(f) == 0 && total > 0 && (!want || total == want);
+        ok = fclose(f) == 0 && rd && !werr && total > 0 && (!want || total == want);
     }
     InternetCloseHandle(h);
     InternetCloseHandle(s);
@@ -219,9 +231,15 @@ int upd_install(const upd_t *u, char *err, int errlen)
         STARTUPINFOA si;
         PROCESS_INFORMATION pi;
         DWORD pid = GetCurrentProcessId();
+        DWORD tp;
         memset(&si, 0, sizeof si);
         si.cb = sizeof si;
-        GetTempPathA(MAX_PATH, tmp);
+        tp = GetTempPathA(MAX_PATH, tmp);
+        if (!tp || tp >= MAX_PATH) {
+            remove(path);
+            say(err, errlen, "Could not start the downloaded installer.");
+            return 1;
+        }
         snprintf(bat, sizeof bat, "%s%s-update.bat", tmp, u->app);
         f = fopen(bat, "w");
         if (f) {
@@ -233,6 +251,8 @@ int upd_install(const upd_t *u, char *err, int errlen)
             ok = 0;
         snprintf(cmd, sizeof cmd, "cmd /c \"%s\"", bat);
         if (!ok || !CreateProcessA(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+            remove(bat);
+            remove(path);
             say(err, errlen, "Could not start the downloaded installer.");
             return 1;
         }
@@ -281,6 +301,12 @@ int upd_run(const char *cmd)
 static char *shq(char *dst, size_t n, const char *s)
 {
     size_t o = 0;
+    if (!n)
+        return dst;
+    if (n < 3) {
+        dst[0] = 0;
+        return dst;
+    }
     dst[o++] = '\'';
     for (; *s && o + 5 < n; s++) {
         if (*s == '\'') {
@@ -312,103 +338,120 @@ static int self_path(char *out, size_t n)
 
 int upd_install(const upd_t *u, char *err, int errlen)
 {
-    char exe[PATH_MAX], root[PATH_MAX], parent[PATH_MAX], tmp[PATH_MAX + 64], url[400], file[PATH_MAX + 200];
-    char q1[4 * PATH_MAX], q2[4 * PATH_MAX], q3[4 * PATH_MAX], cmd[12 * PATH_MAX], *slash;
+    struct {
+        char exe[PATH_MAX], root[PATH_MAX], parent[PATH_MAX], tmp[PATH_MAX + 64], url[400], file[PATH_MAX + 200];
+        char q1[4 * PATH_MAX], q2[4 * PATH_MAX], q3[4 * PATH_MAX], cmd[12 * PATH_MAX];
+    } *b = malloc(sizeof *b);
+    char *slash;
     FILE *f;
+    int rc = 1;
 
-    if (!self_path(exe, sizeof exe)) {
-        say(err, errlen, "Cannot tell where %s is installed.", u->app);
+    if (!b) {
+        say(err, errlen, "Out of memory.");
         return 1;
     }
-    snprintf(root, sizeof root, "%s", exe);
+
+    if (!self_path(b->exe, sizeof b->exe)) {
+        say(err, errlen, "Cannot tell where %s is installed.", u->app);
+        free(b);
+        return 1;
+    }
+    snprintf(b->root, sizeof b->root, "%s", b->exe);
 #ifdef __APPLE__
     /* the whole .app is replaced */
-    slash = strstr(root, ".app/Contents/MacOS/");
+    slash = strstr(b->root, ".app/Contents/MacOS/");
     if (!slash) {
         say(err, errlen, "%s is not running from an app bundle.", u->app);
+        free(b);
         return 1;
     }
     slash[4] = 0;
-    snprintf(parent, sizeof parent, "%s", root);
-    slash = strrchr(parent, '/');
+    snprintf(b->parent, sizeof b->parent, "%s", b->root);
+    slash = strrchr(b->parent, '/');
 #else
     /* every file next to the executable is replaced */
-    snprintf(parent, sizeof parent, "%s", exe);
-    slash = strrchr(parent, '/');
+    snprintf(b->parent, sizeof b->parent, "%s", b->exe);
+    slash = strrchr(b->parent, '/');
 #endif
     if (!slash) {
         say(err, errlen, "Cannot tell where %s is installed.", u->app);
+        free(b);
         return 1;
     }
     *slash = 0;
-    if (access(parent[0] ? parent : "/", W_OK) != 0) {
-        say(err, errlen, "%s has no write access to %s.", u->app, parent);
+    if (access(b->parent[0] ? b->parent : "/", W_OK) != 0) {
+        say(err, errlen, "%s has no write access to %s.", u->app, b->parent);
+        free(b);
         return 1;
     }
     /* staged beside the install so the final move stays on one filesystem */
-    snprintf(tmp, sizeof tmp, "%s/.%s-update.XXXXXX", parent, u->app);
-    if (!mkdtemp(tmp)) {
-        say(err, errlen, "Cannot create a staging folder in %s.", parent);
+    snprintf(b->tmp, sizeof b->tmp, "%s/.%s-update.XXXXXX", b->parent, u->app);
+    if (!mkdtemp(b->tmp)) {
+        say(err, errlen, "Cannot create a staging folder in %s.", b->parent);
+        free(b);
         return 1;
     }
-    asset_url(u, url, sizeof url);
-    snprintf(file, sizeof file, "%s/%s", tmp, u->asset);
-    shq(q1, sizeof q1, file);
-    shq(q2, sizeof q2, url);
-    shq(q3, sizeof q3, tmp);
-    snprintf(cmd, sizeof cmd, "curl -fsSL -m 1800 -o %s %s 2>/dev/null", q1, q2);
-    if (upd_run(cmd) != 0) {
+    asset_url(u, b->url, sizeof b->url);
+    snprintf(b->file, sizeof b->file, "%s/%s", b->tmp, u->asset);
+    shq(b->q1, sizeof b->q1, b->file);
+    shq(b->q2, sizeof b->q2, b->url);
+    shq(b->q3, sizeof b->q3, b->tmp);
+    snprintf(b->cmd, sizeof b->cmd, "curl -fsSL -m 1800 -o %s %s 2>/dev/null", b->q1, b->q2);
+    if (upd_run(b->cmd) != 0) {
         say(err, errlen, "Could not download %s.", u->asset);
         goto fail;
     }
 #ifdef __APPLE__
-    snprintf(cmd, sizeof cmd, "ditto -x -k %s %s/new && set -- %s/new/*.app && test -d \"$1\"", q1, q3, q3);
+    snprintf(b->cmd, sizeof b->cmd, "ditto -x -k %s %s/new && set -- %s/new/*.app && test -d \"$1\"", b->q1, b->q3, b->q3);
 #else
-    snprintf(cmd, sizeof cmd, "mkdir %s/new && tar -xzf %s -C %s/new && set -- %s/new/*/ && test -f \"$1\"%s",
-             q3, q1, q3, q3, shq(q2, sizeof q2, strrchr(exe, '/') + 1));
+    snprintf(b->cmd, sizeof b->cmd, "mkdir %s/new && tar -xzf %s -C %s/new && set -- %s/new/*/ && test -f \"$1\"%s",
+             b->q3, b->q1, b->q3, b->q3, shq(b->q2, sizeof b->q2, strrchr(b->exe, '/') + 1));
 #endif
-    if (upd_run(cmd) != 0) {
+    if (upd_run(b->cmd) != 0) {
         say(err, errlen, "%s did not unpack to what was expected.", u->asset);
         goto fail;
     }
 
-    snprintf(file, sizeof file, "%s/swap.sh", tmp);
-    f = fopen(file, "w");
+    snprintf(b->file, sizeof b->file, "%s/swap.sh", b->tmp);
+    f = fopen(b->file, "w");
     if (!f) {
-        say(err, errlen, "Cannot write to %s.", tmp);
+        say(err, errlen, "Cannot write to %s.", b->tmp);
         goto fail;
     }
-    shq(q1, sizeof q1, root);
-    shq(q2, sizeof q2, exe);
+    shq(b->q1, sizeof b->q1, b->root);
+    shq(b->q2, sizeof b->q2, b->exe);
     /* wait for this process to exit, swap, start the new copy, clean up */
     fprintf(f, "while kill -0 %ld 2>/dev/null; do sleep 1; done\n", (long)getpid());
 #ifdef __APPLE__
-    fprintf(f, "set -- %s/new/*.app\n", q3);
-    fprintf(f, "if mv %s %s.old; then if mv \"$1\" %s; then rm -rf %s.old; else mv %s.old %s; fi; fi\n", q1, q1, q1,
-            q1, q1, q1);
-    fprintf(f, "open %s\n", q1);
+    fprintf(f, "set -- %s/new/*.app\n", b->q3);
+    fprintf(f, "if mv %s %s.old; then if mv \"$1\" %s; then rm -rf %s.old; else mv %s.old %s; fi; fi\n", b->q1, b->q1, b->q1,
+            b->q1, b->q1, b->q1);
+    fprintf(f, "open %s\n", b->q1);
 #else
-    fprintf(f, "set -- %s/new/*/\n", q3);
-    shq(q1, sizeof q1, parent);
-    fprintf(f, "cp -Rf \"$1\". %s/\n", q1);
-    fprintf(f, "%s >/dev/null 2>&1 &\n", q2);
+    fprintf(f, "set -- %s/new/*/\n", b->q3);
+    shq(b->q1, sizeof b->q1, b->parent);
+    fprintf(f, "cp -Rf \"$1\". %s/\n", b->q1);
+    fprintf(f, "%s >/dev/null 2>&1 &\n", b->q2);
 #endif
-    fprintf(f, "rm -rf %s\n", q3);
+    fprintf(f, "rm -rf %s\n", b->q3);
     if (fclose(f) != 0) {
-        say(err, errlen, "Cannot write to %s.", tmp);
+        say(err, errlen, "Cannot write to %s.", b->tmp);
         goto fail;
     }
-    shq(q1, sizeof q1, file);
-    snprintf(cmd, sizeof cmd, "nohup /bin/sh %s >/dev/null 2>&1 &", q1);
-    if (upd_run(cmd) != 0) {
+    shq(b->q1, sizeof b->q1, b->file);
+    snprintf(b->cmd, sizeof b->cmd, "nohup /bin/sh %s >/dev/null 2>&1 &", b->q1);
+    if (upd_run(b->cmd) != 0) {
         say(err, errlen, "Could not start the updater.");
         goto fail;
     }
-    return 0;
+    rc = 0;
+    free(b);
+    return rc;
 fail:
-    snprintf(cmd, sizeof cmd, "rm -rf %s", shq(q3, sizeof q3, tmp));
-    if (upd_run(cmd)) {
+    snprintf(b->cmd, sizeof b->cmd, "rm -rf %s", shq(b->q3, sizeof b->q3, b->tmp));
+    if (upd_run(b->cmd)) {
     }
+    free(b);
     return 1;
 }
 
@@ -418,7 +461,7 @@ int upd_check(const char *app, upd_t *u)
 {
     char env[80], tag[sizeof u->tag];
     size_t i;
-    if (!safe_name(app) || strlen(app) >= sizeof u->app)
+    if (!u || !safe_name(app) || strlen(app) >= sizeof u->app)
         return 0;
     snprintf(env, sizeof env, "%s_NO_UPDATE_CHECK", app);
     for (i = 0; env[i]; i++)

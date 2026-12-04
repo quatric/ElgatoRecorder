@@ -6,9 +6,25 @@
 #include "cc608.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int appendf(char *buf, size_t cap, int pos, const char *fmt, ...)
+{
+    if (!cap || pos < 0 || (size_t)pos >= cap)
+        return pos;
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vsnprintf(buf + pos, cap - (size_t)pos, fmt, ap);
+    va_end(ap);
+    if (r < 0)
+        return pos;
+    if ((size_t)pos + (size_t)r >= cap)
+        return (int)(cap - 1);
+    return pos + r;
+}
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -306,12 +322,12 @@ static int row_text(const cell_t *r, char *out)
 static void emit_rows(cc608_t *c, const char *tag, int first, int last, cell_t (*mem)[COLS + 1])
 {
     char line[ROWS * 140 + 16], one[COLS * 3 + 4];
-    int n = snprintf(line, sizeof(line), "[%s] ", tag), any = 0;
+    int n = appendf(line, sizeof(line), 0, "[%s] ", tag), any = 0;
     for (int r = first; r <= last; r++)
         if (row_text(mem[r], one)) {
             if (any)
-                n += snprintf(line + n, sizeof(line) - (size_t)n, " / ");
-            n += snprintf(line + n, sizeof(line) - (size_t)n, "%s", one);
+                n = appendf(line, sizeof(line), n, " / ");
+            n = appendf(line, sizeof(line), n, "%s", one);
             any = 1;
         }
     if (any)
@@ -626,19 +642,19 @@ static void advisory(const uint8_t *d, int n, char *s, size_t cap)
     if (!a0) { /* MPA, system 0 and 2 */
         snprintf(s, cap, "Rating: MPA %s", mpa[c1 & 7]);
     } else if (!a1) { /* U.S. TV Parental Guidelines */
-        int k = snprintf(s, cap, "Rating: %s", tv[c2 & 7]);
+        int k = appendf(s, cap, 0, "Rating: %s", tv[c2 & 7]);
         int g = c2 & 7;
         if (g == 2 && (c2 & 0x20))
-            k += snprintf(s + k, cap - (size_t)k, " Fantasy Violence");
+            k = appendf(s, cap, k, " Fantasy Violence");
         if (g == 4 || g == 5 || g == 6) {
             if (c2 & 0x20)
-                k += snprintf(s + k, cap - (size_t)k, " Violence");
+                k = appendf(s, cap, k, " Violence");
             if (c2 & 0x10)
-                k += snprintf(s + k, cap - (size_t)k, " Sexual Situations");
+                k = appendf(s, cap, k, " Sexual Situations");
             if (c2 & 0x08)
-                k += snprintf(s + k, cap - (size_t)k, " Adult Language");
+                k = appendf(s, cap, k, " Adult Language");
             if ((g == 4 || g == 5) && (c1 & 0x20))
-                snprintf(s + k, cap - (size_t)k, " Suggestive Dialogue");
+                appendf(s, cap, k, " Suggestive Dialogue");
         }
     } else { /* a1 a0 = 1 1: a3 a2 pick the Canadian systems */
         const int a2 = (c1 >> 5) & 1, a3 = (c2 >> 3) & 1;
@@ -670,11 +686,11 @@ static int program_info(cc608_t *c, int slot, int type, const uint8_t *d, int n,
         xds_log(c, slot, type, s);
         return 1;
     case 0x07: {
-        int k = snprintf(s, sizeof(s), "%sCaption services:", pre);
+        int k = appendf(s, sizeof(s), 0, "%sCaption services:", pre);
         for (int i = 0; i < n && i < 8; i++) {
             int b = d[i];
-            k += snprintf(s + k, sizeof(s) - (size_t)k, "%s %s F%d C%d %s", i ? "," : "", lang[(b >> 3) & 7],
-                          1 + ((b >> 2) & 1), 1 + ((b >> 1) & 1), (b & 1) ? "Text" : "Caption");
+            k = appendf(s, sizeof(s), k, "%s %s F%d C%d %s", i ? "," : "", lang[(b >> 3) & 7],
+                        1 + ((b >> 2) & 1), 1 + ((b >> 1) & 1), (b & 1) ? "Text" : "Caption");
             if (k >= (int)sizeof(s) - 40)
                 break;
         }
@@ -729,11 +745,11 @@ static void xds_packet(cc608_t *c, int slot)
                     el = (d[3] & 0x3f) * 60 + (d[2] & 0x3f);
                 if (n >= 6)
                     sec = d[4] & 0x3f;
-                off = snprintf(s, sizeof(s), "%sProgram length %d:%02d", pre, len / 60, len % 60);
+                off = appendf(s, sizeof(s), 0, "%sProgram length %d:%02d", pre, len / 60, len % 60);
                 if (el >= 0)
-                    off += snprintf(s + off, sizeof(s) - (size_t)off, ", elapsed %d:%02d", el / 60, el % 60);
+                    off = appendf(s, sizeof(s), off, ", elapsed %d:%02d", el / 60, el % 60);
                 if (sec >= 0)
-                    snprintf(s + off, sizeof(s) - (size_t)off, ":%02d", sec);
+                    appendf(s, sizeof(s), off, ":%02d", sec);
                 /* the elapsed time changes every minute: keep it out of the repeat check */
                 xds_log(c, slot, type, s);
             }
@@ -744,11 +760,11 @@ static void xds_packet(cc608_t *c, int slot)
             xds_log(c, slot, type, s);
             return;
         case 0x04: {
-            int k = snprintf(s, sizeof(s), "%sProgram type: ", pre);
+            int k = appendf(s, sizeof(s), 0, "%sProgram type: ", pre);
             for (int i = 0; i < n; i++) {
                 int b = d[i] & 0x7f;
                 if (b >= 0x20 && b < 0x80)
-                    k += snprintf(s + k, sizeof(s) - (size_t)k, "%s%s", i ? ", " : "", ptype[b - 0x20]);
+                    k = appendf(s, sizeof(s), k, "%s%s", i ? ", " : "", ptype[b - 0x20]);
             }
             xds_log(c, slot, type, s);
             return;
@@ -791,14 +807,14 @@ static void xds_packet(cc608_t *c, int slot)
         switch (type) {
         case 0x01:
             if (n >= 4 && (d[1] & 0x1f) < 24 && (d[0] & 0x3f) < 60 && (d[3] & 0x0f) >= 1 && (d[3] & 0x0f) <= 12) {
-                int k = snprintf(s, sizeof(s), "Time of day (UTC): %02d:%02d %s %d", d[1] & 0x1f, d[0] & 0x3f,
-                                 mon[d[3] & 0x0f], d[2] & 0x1f);
+                int k = appendf(s, sizeof(s), 0, "Time of day (UTC): %02d:%02d %s %d", d[1] & 0x1f, d[0] & 0x3f,
+                                mon[d[3] & 0x0f], d[2] & 0x1f);
                 if (n >= 6)
-                    k += snprintf(s + k, sizeof(s) - (size_t)k, " %d, %s", 1990 + (d[5] & 0x3f), dow[d[4] & 7]);
+                    k = appendf(s, sizeof(s), k, " %d, %s", 1990 + (d[5] & 0x3f), dow[d[4] & 7]);
                 if (d[1] & 0x20)
-                    k += snprintf(s + k, sizeof(s) - (size_t)k, ", daylight saving");
+                    k = appendf(s, sizeof(s), k, ", daylight saving");
                 if (d[3] & 0x10)
-                    snprintf(s + k, sizeof(s) - (size_t)k, ", tape delayed");
+                    appendf(s, sizeof(s), k, ", tape delayed");
                 xds_log(c, slot, type, s); /* once a minute, as the minute changes */
             }
             return;
@@ -820,9 +836,9 @@ static void xds_packet(cc608_t *c, int slot)
     }
     /* anything else: class and type, and the bytes */
     static const char *const cname[8] = { "?", "Current", "Future", "Channel", "Misc", "Public service", "Reserved", "Private" };
-    int k = snprintf(s, sizeof(s), "%s type %02x:", cname[slot & 7], type);
+    int k = appendf(s, sizeof(s), 0, "%s type %02x:", cname[slot & 7], type);
     for (int i = 0; i < n && i < 16; i++)
-        k += snprintf(s + k, sizeof(s) - (size_t)k, " %02x", d[i]);
+        k = appendf(s, sizeof(s), k, " %02x", d[i]);
     xds_log(c, slot, type, s);
 }
 
