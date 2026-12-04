@@ -46,6 +46,10 @@ The USB request encodings and register map follow Linux's [cx231xx driver](https
 The app icon is the Elgato Video Capture software's 256-pixel icon. The artwork belongs to its rights holder; check redistribution rights before publishing a release that includes it.
 
 
+## Updates
+
+ElgatoRecorder checks GitHub for a newer release when it starts and offers to install it (the Linux build asks with zenity or kdialog, and only shows the release page address without one). Set `ELGATORECORDER_NO_UPDATE_CHECK=1` to turn the check off.
+
 ---
 
 ## Contact

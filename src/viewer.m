@@ -15,6 +15,7 @@
 #include <pthread.h>
 
 #include "cc608.h"
+#include "updater.h"
 #include "elgato.h"
 #include "monitor_ring.h"
 #include "recorder.h"
@@ -894,6 +895,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     [self updateTitle];
     [_window center];
     [_window makeKeyAndOrderFront:nil];
+    upd_mac_start("ElgatoRecorder");
     [NSApp activateIgnoringOtherApps:YES];
 }
 
