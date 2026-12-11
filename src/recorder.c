@@ -535,7 +535,7 @@ const rec_h264_level_t rec_h264_levels[REC_H264_LEVELS] = {
 
 const char *rec_extension(rec_codec_t codec)
 {
-    return codec == REC_H264 ? "mp4" : codec == REC_DV ? "mov" : codec == REC_LOSSLESS ? "mkv" : "mpg";
+    return codec == REC_H264 ? "mp4" : codec == REC_DV ? "mov" : codec == REC_LOSSLESS || codec == REC_UTVIDEO ? "mkv" : "mpg";
 }
 
 recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, int errlen)
@@ -619,7 +619,7 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
             A("-vf"); A("setfield=tff,scale=interl=1,format=yuv420p");
             A("-flags"); A("+ilme+ildct");
         }
-        A("-c:v"); A("libx264"); A("-preset"); A("veryfast");
+        A("-c:v"); A("libx264"); A("-preset"); A("medium");
         if (r->o.h264_kbps > 0) {
             /* a target bitrate: average it, with a peak of twice that and a two-second buffer */
             snprintf(h264k, sizeof(h264k), "%dk", r->o.h264_kbps);
@@ -636,6 +636,7 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
         A("-f"); A("mp4"); A(path);
         break;
     case REC_LOSSLESS:
+    case REC_UTVIDEO:
         /* FFV1 keeps the capture's 4:2:2 exactly. Interlaced it stays as it came (top field first);
          * deinterlaced (yadif at the field rate) it is no longer a copy of the tape, but still lossless. */
         if (r->o.deinterlace) {
@@ -644,8 +645,13 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
             A("-vf"); A("setfield=tff,format=yuv422p");
             A("-flags"); A("+ilme+ildct");
         }
-        A("-c:v"); A("ffv1"); A("-level"); A("3"); A("-coder"); A("1"); A("-context"); A("0");
-        A("-slices"); A("4"); A("-slicecrc"); A("1"); A("-g"); A("1"); A("-aspect"); A(aspect);
+        if (r->o.codec == REC_UTVIDEO) {
+            A("-c:v"); A("utvideo"); A("-pred"); A("median");
+        } else {
+            A("-c:v"); A("ffv1"); A("-level"); A("3"); A("-coder"); A("1"); A("-context"); A("0");
+            A("-slices"); A("4"); A("-slicecrc"); A("1"); A("-g"); A("1");
+        }
+        A("-aspect"); A(aspect);
         A("-c:a"); A("pcm_s16le");
         A("-f"); A("matroska"); A(path);
         break;
