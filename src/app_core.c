@@ -68,6 +68,7 @@ struct app {
     char audio_problem[260];
     sa_output_t *out;
     volatile int monitor;
+    volatile int volume; /* monitor level, 0..100 */
 
     pthread_mutex_t rec_lock;
     recorder_t *rec;
@@ -221,7 +222,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 static void output_cb(int16_t *out, int frames, void *user)
 {
     app_t *a = user;
-    float gain = __atomic_load_n(&a->monitor, __ATOMIC_ACQUIRE) ? 1.0f : 0.0f;
+    float gain = __atomic_load_n(&a->monitor, __ATOMIC_ACQUIRE) ? a->volume / 100.0f : 0.0f;
     monitor_ring_read(&a->ring, (uint32_t)a->audio_rate * 100 / 1000, out, NULL, NULL, frames, gain);
 }
 
@@ -236,6 +237,12 @@ void app_peaks(app_t *a, double db[2])
 }
 
 void app_set_monitor(app_t *a, int on) { __atomic_store_n(&a->monitor, on ? 1 : 0, __ATOMIC_RELEASE); }
+void app_set_volume(app_t *a, int pct)
+{
+    a->volume = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    app_set_setting_int("volume", a->volume);
+}
+int app_volume(app_t *a) { return a->volume; }
 const char *app_audio_problem(app_t *a) { return a->audio_problem[0] ? a->audio_problem : NULL; }
 
 /* (Re)starts the audio input from the box or, if selected, the computer's Line In. */
@@ -344,6 +351,7 @@ app_t *app_open(elgato_input_t input, elgato_norm_t norm, char *err, int errlen)
         app_close(a);
         return NULL;
     }
+    a->volume = app_setting_int("volume", 100);
     sa_set_line_in(app_setting_int("line_in", 0));
     start_audio(a);
     return a;
