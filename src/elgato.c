@@ -444,7 +444,10 @@ int elgato_init(elgato_t *dev, elgato_input_t input, elgato_norm_t norm)
     DEC(0x8D0, 4, 0xFFFFFFFFu, 0x00063073);
     /* PATH1_VOL_CTL: the AVC threshold, and the volume byte the cx231xx driver sets (0x24); left at 0 it is
      * full scale and a line-level source clips */
-    DEC(0x8D4, 4, 0xFF, 0x7FFF0024);
+    /* ELGATO_AUDIO_VOLUME=0..255 overrides the byte (higher is quieter, about 0.5 dB a step) while this is tuned */
+    const char *ev = getenv("ELGATO_AUDIO_VOLUME");
+    unsigned vol = ev && *ev ? (unsigned)strtoul(ev, NULL, 0) : 0x24;
+    DEC(0x8D4, 4, 0xFF, 0x7FFF0000u | (vol > 255 ? 255 : vol));
     DEC(0x8DC, 4, 0, 0x7FFF0000);
     DEC(0x810, 1, 1, 0);
     dev->input = input;
