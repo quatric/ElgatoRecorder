@@ -220,6 +220,7 @@ typedef struct iso_stream {
     uint8_t *join;           /* a transfer's valid packets, back to back */
     volatile int running;
     int active;
+    int align; /* bytes in a whole sample frame; 0 = no trimming */
 } iso_stream_t;
 
 enum { J_BRIDGE, J_I2C, J_RELEASE };
@@ -249,6 +250,7 @@ struct elgato {
     elgato_audio_cb audio_cb;
     void *audio_user;
     sa_input_t *sys_audio;
+    int a_chan, a_sub, a_bits; /* the audio streaming format from the descriptors */
 };
 
 static void video_sink(elgato_t *dev, const uint8_t *p, size_t len);
@@ -633,7 +635,7 @@ static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
             if (pd->status != LIBUSB_TRANSFER_COMPLETED || !len || len > (size_t)s->psize)
                 continue;
             if (s->ep == AUDIO_EP)
-                len &= ~(size_t)3;
+                len -= s->align > 0 ? len % (size_t)s->align : 0;
             memcpy(s->join + n, libusb_get_iso_packet_buffer_simple(xfer, (unsigned)i), len);
             n += len;
         }
@@ -770,24 +772,70 @@ void elgato_stop(elgato_t *dev) { stream_stop(dev, &dev->video); }
 
 /* ---- audio: the line-in's USB audio streaming endpoint, read directly ---- */
 
+/* Samples arrive as the descriptors say (channels, bytes per sample); the callers want 16-bit stereo in the CPU's order. */
 static void audio_sink(elgato_t *dev, const uint8_t *p, size_t len)
 {
     if (!dev->audio_cb)
         return;
-#if defined(__BIG_ENDIAN__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-    /* USB audio is little-endian; callers get samples in the CPU's order (PowerPC Macs) */
+    int ch = dev->a_chan, sub = dev->a_sub, frame = ch * sub;
     int16_t s[512];
-    while (len >= 4) {
-        size_t n = len / 2 > 512 ? 512 : len / 2 & ~(size_t)1;
-        for (size_t i = 0; i < n; i++)
-            s[i] = (int16_t)(p[2 * i] | p[2 * i + 1] << 8);
-        dev->audio_cb(s, (int)(n / 2), dev->audio_user);
-        p += n * 2;
-        len -= n * 2;
+    while (len >= (size_t)frame) {
+        size_t n = len / (size_t)frame;
+        if (n > 256)
+            n = 256;
+        for (size_t i = 0; i < n; i++, p += frame) {
+            for (int c = 0; c < 2; c++) {
+                const uint8_t *q = p + (c < ch ? c : 0) * sub; /* mono plays on both sides */
+                /* little-endian signed; keep the top 16 bits (8-bit samples are signed too) */
+                s[2 * i + c] = sub == 1 ? (int16_t)(q[0] << 8) : (int16_t)(q[sub - 2] | q[sub - 1] << 8);
+            }
+        }
+        dev->audio_cb(s, (int)n, dev->audio_user);
+        len -= n * (size_t)frame;
     }
-#else
-    dev->audio_cb((const int16_t *)(const void *)p, (int)(len / 4), dev->audio_user);
-#endif
+}
+
+/* The audio endpoint's packet size and the stream's format, read from the configuration descriptor
+ * (the box's firmware has changed between revisions). Falls back to 48 kHz 16-bit stereo, 28 bytes. */
+static void audio_format(elgato_t *dev, int *psize, int *rate)
+{
+    *psize = AUDIO_PACKET, *rate = 48000;
+    dev->a_chan = 2, dev->a_sub = 2, dev->a_bits = 16;
+    struct libusb_config_descriptor *cfg = NULL;
+    if (libusb_get_active_config_descriptor(libusb_get_device(dev->h), &cfg) || !cfg)
+        return;
+    for (int i = 0; i < cfg->bNumInterfaces; i++) {
+        const struct libusb_interface *itf = &cfg->interface[i];
+        for (int a = 0; a < itf->num_altsetting; a++) {
+            const struct libusb_interface_descriptor *d = &itf->altsetting[a];
+            if (d->bInterfaceNumber != AUDIO_IFACE || d->bAlternateSetting != AUDIO_ALT)
+                continue;
+            for (int e = 0; e < d->bNumEndpoints; e++) {
+                const struct libusb_endpoint_descriptor *ep = &d->endpoint[e];
+                if (ep->bEndpointAddress != AUDIO_EP)
+                    continue;
+                int w = ep->wMaxPacketSize, size = (w & 0x7ff) * (1 + ((w >> 11) & 3));
+                if (size >= 4 && size <= 3 * 1024)
+                    *psize = size;
+            }
+            /* class-specific FORMAT_TYPE_I: channels, bytes and bits per sample, then the sampling rate(s) */
+            for (int o = 0; o + 8 < d->extra_length;) {
+                const uint8_t *x = d->extra + o;
+                if (x[0] < 2)
+                    break;
+                if (x[0] >= 8 && x[1] == 0x24 && x[2] == 2 && x[3] == 1) {
+                    int ch = x[4], sub = x[5], bits = x[6];
+                    if (ch >= 1 && ch <= 8 && sub >= 1 && sub <= 4 && bits >= 8 && bits <= sub * 8) {
+                        dev->a_chan = ch, dev->a_sub = sub, dev->a_bits = bits;
+                        if (x[0] >= 11 && (x[8] | x[9] << 8 | x[10] << 16))
+                            *rate = x[8] | x[9] << 8 | x[10] << 16;
+                    }
+                }
+                o += x[0];
+            }
+        }
+    }
+    libusb_free_config_descriptor(cfg);
 }
 
 /* The OS audio input device for this box (Core Audio, WASAPI or ALSA). */
@@ -824,10 +872,14 @@ int elgato_audio_start(elgato_t *dev, elgato_audio_cb cb, void *user, int *rate)
     }
     dev->audio_cb = cb;
     dev->audio_user = user;
+    int psize, arate;
+    audio_format(dev, &psize, &arate);
+    dbg(1, "audio endpoint: %d-byte packets, %d Hz, %d channels of %d bits in %d bytes", psize, arate, dev->a_chan,
+        dev->a_bits, dev->a_sub);
     if (rate)
-        *rate = 48000;
-    dev->audio = (iso_stream_t){ .owner = dev, .iface = AUDIO_IFACE, .ep = AUDIO_EP, .psize = AUDIO_PACKET,
-                                 .sink = audio_sink };
+        *rate = arate;
+    dev->audio = (iso_stream_t){ .owner = dev, .iface = AUDIO_IFACE, .ep = AUDIO_EP, .psize = psize,
+                                 .align = dev->a_chan * dev->a_sub, .sink = audio_sink };
     return stream_start(dev, &dev->audio);
 }
 
