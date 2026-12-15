@@ -745,8 +745,11 @@ static void *update_thread(void *unused)
     return NULL;
 }
 
+#include "crashreport.h"
+
 int main(int argc, char **argv)
 {
+    crash_report_init();
     char err[400];
     elgato_input_t input = app_setting_int("input", 0) == 1 ? ELGATO_INPUT_SVIDEO : ELGATO_INPUT_COMPOSITE;
     elgato_norm_t norm = ELGATO_NORM_AUTO;

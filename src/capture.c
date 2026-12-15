@@ -193,8 +193,11 @@ static void usage(const char *argv0)
             argv0);
 }
 
+#include "crashreport.h"
+
 int main(int argc, char **argv)
 {
+    crash_report_init();
     elgato_input_t input = ELGATO_INPUT_COMPOSITE;
     elgato_norm_t norm = ELGATO_NORM_AUTO;
     int raw = 0, info_only = 0, verbose = 0;
