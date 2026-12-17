@@ -13,16 +13,13 @@
 
 static int appendf(char *buf, size_t cap, int pos, const char *fmt, ...)
 {
-    if (!cap || pos < 0 || (size_t)pos >= cap)
-        return pos;
+    if (!cap || pos < 0 || (size_t)pos >= cap) return pos;
     va_list ap;
     va_start(ap, fmt);
     int r = vsnprintf(buf + pos, cap - (size_t)pos, fmt, ap);
     va_end(ap);
-    if (r < 0)
-        return pos;
-    if ((size_t)pos + (size_t)r >= cap)
-        return (int)(cap - 1);
+    if (r < 0) return pos;
+    if ((size_t)pos + (size_t)r >= cap) return (int)(cap - 1);
     return pos + r;
 }
 
@@ -32,10 +29,10 @@ static int appendf(char *buf, size_t cap, int pos, const char *fmt, ...)
 
 /* ---- slicer ---- */
 
-#define MAXN 768
-#define MAXW 24
-#define MAXT 320
-#define RUNIN 6.5     /* cycles of the clock run-in matched (the real one has 7) */
+#define MAXN      768
+#define MAXW      24
+#define MAXT      320
+#define RUNIN     6.5 /* cycles of the clock run-in matched (the real one has 7) */
 #define MIN_SCORE 0.5 /* minimum normalized correlation of the run-in and start bits */
 
 /* Templates of the run-in and the three start bits (0 0 1) for each bit width searched; the width is a
@@ -54,16 +51,13 @@ static void tset_build(tset_t *s, int n)
     s->n = n;
     int lo = (int)floor(0.035 * n + 0.5), hi = (int)floor(0.041 * n + 0.5);
     int nw = (hi - lo) * 4 + 1;
-    if (nw < 1)
-        nw = 1;
-    if (nw > MAXW)
-        nw = MAXW;
+    if (nw < 1) nw = 1;
+    if (nw > MAXW) nw = MAXW;
     for (int i = 0; i < nw; i++) {
         float w = nw > 1 ? (float)lo + (float)(hi - lo) * (float)i / (float)(nw - 1) : (float)lo;
         int run = (int)floor(RUNIN * w + 0.5), zeros = (int)floor(2 * w + 0.5), ones = (int)floor(w + 0.5);
         int len = run + zeros + ones;
-        if (len > MAXT)
-            break;
+        if (len > MAXT) break;
         double mean = 0;
         for (int k = 0; k < len; k++) {
             float v = k < run ? 0.5f + 0.5f * (float)cos(2 * M_PI * k / w) : k < run + zeros ? 0.f : 1.f;
@@ -90,10 +84,8 @@ static int get_bit(const float *x, int n, float w, int pad, float pre_end, int i
 {
     float start = pre_end + (float)idx * w;
     int s = (int)floor(start + 0.5f) + pad, e = (int)floor(start + w + 0.5f) - pad;
-    if (s < 0)
-        s = 0;
-    if (e > n)
-        e = n;
+    if (s < 0) s = 0;
+    if (e > n) e = n;
     if (e <= s) {
         *sd = 1;
         return 0;
@@ -110,13 +102,11 @@ static int get_bit(const float *x, int n, float w, int pad, float pre_end, int i
 
 static int slice_with(tset_t *ts, const uint8_t *y, int n, uint8_t out[2])
 {
-    if (n < 400 || n > MAXN)
-        return 0;
-    if (ts->n != n)
-        tset_build(ts, n);
+    if (n < 400 || n > MAXN) return 0;
+    if (ts->n != n) tset_build(ts, n);
 
     /* normalize the line between its 2nd and 98th percentile */
-    int hist[256] = { 0 };
+    int hist[256] = {0};
     for (int i = 0; i < n; i++)
         hist[y[i]]++;
     int lo = 0, hi = 255, acc = 0;
@@ -135,8 +125,7 @@ static int slice_with(tset_t *ts, const uint8_t *y, int n, uint8_t out[2])
             break;
         }
     }
-    if (hi - lo < 24)
-        return 0;
+    if (hi - lo < 24) return 0;
     float x[MAXN];
     for (int i = 0; i < n; i++) {
         float v = (float)(y[i] - lo) / (float)(hi - lo);
@@ -170,8 +159,7 @@ static int slice_with(tset_t *ts, const uint8_t *y, int n, uint8_t out[2])
             }
         }
     }
-    if (bw < 0 || best < MIN_SCORE)
-        return 0;
+    if (bw < 0 || best < MIN_SCORE) return 0;
 
     const float w = ts->w[bw];
     const float pre_start = (float)bpos, pre_end = (float)(bpos + ts->run[bw]);
@@ -209,8 +197,7 @@ static int slice_with(tset_t *ts, const uint8_t *y, int n, uint8_t out[2])
             }
         }
         const int want = (ones + 1) & 1; /* the parity bit that gives odd parity overall */
-        if (err == 1 && bits[7] != want && sds[7] < 0.3f)
-            bits[worst] ^= 1;
+        if (err == 1 && bits[7] != want && sds[7] < 0.3f) bits[worst] ^= 1;
         int v = 0;
         for (int i = 0; i < 8; i++)
             v |= bits[i] << i;
@@ -233,19 +220,19 @@ typedef uint32_t cell_t;
 
 typedef struct {
     cell_t disp[ROWS + 1][COLS + 1], non[ROWS + 1][COLS + 1]; /* rows 1..15 */
-    int mode; /* 0 unknown, 1 pop-on, 2 roll-up, 3 paint-on, 4 text */
+    int mode;                                                 /* 0 unknown, 1 pop-on, 2 roll-up, 3 paint-on, 4 text */
     int row, col, rollup;
 } chan_t;
 
 #define XDS_CLASSES 8
-#define XDS_MAX 40
+#define XDS_MAX     40
 
 struct cc608 {
     cc608_log_fn log;
     void *user;
     chan_t cc[4], tx[4];
-    int text[4];      /* the channel's data goes to its text service */
-    int active[2];    /* per field: the channel number the data bytes belong to */
+    int text[4];   /* the channel's data goes to its text service */
+    int active[2]; /* per field: the channel number the data bytes belong to */
     uint8_t last[2][2];
     int have_last[2];
     tset_t tset;
@@ -261,8 +248,7 @@ struct cc608 {
 cc608_t *cc608_new(cc608_log_fn log, void *user)
 {
     cc608_t *c = calloc(1, sizeof(*c));
-    if (!c)
-        return NULL;
+    if (!c) return NULL;
     c->log = log;
     c->user = user;
     c->pref[0] = c->pref[1] = -1;
@@ -272,20 +258,20 @@ cc608_t *cc608_new(cc608_log_fn log, void *user)
     return c;
 }
 
-void cc608_free(cc608_t *c) { free(c); }
+void cc608_free(cc608_t *c)
+{
+    free(c);
+}
 
 void cc608_counts(cc608_t *c, unsigned long *f1, unsigned long *f2)
 {
-    if (f1)
-        *f1 = c->count[0];
-    if (f2)
-        *f2 = c->count[1];
+    if (f1) *f1 = c->count[0];
+    if (f2) *f2 = c->count[1];
 }
 
 static void emit(cc608_t *c, const char *s)
 {
-    if (c->log)
-        c->log(s, c->user);
+    if (c->log) c->log(s, c->user);
 }
 
 static char *utf8(char *p, cell_t u)
@@ -325,13 +311,11 @@ static void emit_rows(cc608_t *c, const char *tag, int first, int last, cell_t (
     int n = appendf(line, sizeof(line), 0, "[%s] ", tag), any = 0;
     for (int r = first; r <= last; r++)
         if (row_text(mem[r], one)) {
-            if (any)
-                n = appendf(line, sizeof(line), n, " / ");
+            if (any) n = appendf(line, sizeof(line), n, " / ");
             n = appendf(line, sizeof(line), n, "%s", one);
             any = 1;
         }
-    if (any)
-        emit(c, line);
+    if (any) emit(c, line);
 }
 
 static void tag_of(cc608_t *c, int idx, char *tag)
@@ -339,9 +323,15 @@ static void tag_of(cc608_t *c, int idx, char *tag)
     snprintf(tag, 8, "%s%d", c->text[idx] ? "T" : "CC", idx + 1);
 }
 
-static chan_t *cur(cc608_t *c, int idx) { return c->text[idx] ? &c->tx[idx] : &c->cc[idx]; }
+static chan_t *cur(cc608_t *c, int idx)
+{
+    return c->text[idx] ? &c->tx[idx] : &c->cc[idx];
+}
 
-static void clear_mem(cell_t (*m)[COLS + 1]) { memset(m, 0, sizeof(cell_t) * (ROWS + 1) * (COLS + 1)); }
+static void clear_mem(cell_t (*m)[COLS + 1])
+{
+    memset(m, 0, sizeof(cell_t) * (ROWS + 1) * (COLS + 1));
+}
 
 static void put(cc608_t *c, int idx, cell_t ch)
 {
@@ -352,49 +342,54 @@ static void put(cc608_t *c, int idx, cell_t ch)
         h->row = ROWS;
         h->col = 1;
     }
-    if (h->row < 1)
-        h->row = 1;
-    if (h->col < 1)
-        h->col = 1;
-    if (h->col > COLS - 1)
-        h->col = COLS - 1; /* the last column keeps being overwritten, as on a real decoder */
+    if (h->row < 1) h->row = 1;
+    if (h->col < 1) h->col = 1;
+    if (h->col > COLS - 1) h->col = COLS - 1; /* the last column keeps being overwritten, as on a real decoder */
     cell_t(*m)[COLS + 1] = h->mode == 1 ? h->non : h->disp;
     m[h->row][h->col] = ch;
-    if (h->col < COLS - 1)
-        h->col++;
+    if (h->col < COLS - 1) h->col++;
 }
 
 static cell_t basic(int b)
 {
     switch (b) {
-    case 0x2a: return 0xe1; /* á */
-    case 0x5c: return 0xe9; /* é */
-    case 0x5e: return 0xed; /* í */
-    case 0x5f: return 0xf3; /* ó */
-    case 0x60: return 0xfa; /* ú */
-    case 0x7b: return 0xe7; /* ç */
-    case 0x7c: return 0xf7; /* ÷ */
-    case 0x7d: return 0xd1; /* Ñ */
-    case 0x7e: return 0xf1; /* ñ */
-    case 0x7f: return 0x2588; /* █ */
+    case 0x2a:
+        return 0xe1; /* á */
+    case 0x5c:
+        return 0xe9; /* é */
+    case 0x5e:
+        return 0xed; /* í */
+    case 0x5f:
+        return 0xf3; /* ó */
+    case 0x60:
+        return 0xfa; /* ú */
+    case 0x7b:
+        return 0xe7; /* ç */
+    case 0x7c:
+        return 0xf7; /* ÷ */
+    case 0x7d:
+        return 0xd1; /* Ñ */
+    case 0x7e:
+        return 0xf1; /* ñ */
+    case 0x7f:
+        return 0x2588; /* █ */
     }
     return (cell_t)b;
 }
 
-static const cell_t special_map[16] = { 0xae, 0xb0, 0xbd, 0xbf, 0x2122, 0xa2, 0xa3, 0x266a,
-                                        0xe0, ' ',  0xe8, 0xe2, 0xea,   0xee, 0xf4, 0xfb };
-static const cell_t ext12[32] = { 0xc1, 0xc9, 0xd3, 0xda, 0xdc, 0xfc, 0x2018, 0xa1, '*', 0x2019, 0x2014,
-                                  0xa9, 0x2120, 0x2022, 0x201c, 0x201d, 0xc0, 0xc2, 0xc7, 0xc8, 0xca,
-                                  0xcb, 0xeb, 0xce, 0xcf, 0xef, 0xd4, 0xd9, 0xf9, 0xdb, 0xab, 0xbb };
-static const cell_t ext13[32] = { 0xc3, 0xe3, 0xcd, 0xcc, 0xec, 0xd2, 0xf2, 0xd5, 0xf5, '{', '}',
-                                  '\\', '^', '_', '|', '~', 0xc4, 0xe4, 0xd6, 0xf6, 0xdf,
-                                  0xa5, 0xa4, 0x2502, 0xc5, 0xe5, 0xd8, 0xf8, 0x250c, 0x2510, 0x2514, 0x2518 };
+static const cell_t special_map[16] = {0xae, 0xb0, 0xbd, 0xbf, 0x2122, 0xa2, 0xa3, 0x266a,
+                                       0xe0, ' ',  0xe8, 0xe2, 0xea,   0xee, 0xf4, 0xfb};
+static const cell_t ext12[32] = {0xc1, 0xc9,   0xd3,   0xda,   0xdc,   0xfc, 0x2018, 0xa1, '*',  0x2019, 0x2014,
+                                 0xa9, 0x2120, 0x2022, 0x201c, 0x201d, 0xc0, 0xc2,   0xc7, 0xc8, 0xca,   0xcb,
+                                 0xeb, 0xce,   0xcf,   0xef,   0xd4,   0xd9, 0xf9,   0xdb, 0xab, 0xbb};
+static const cell_t ext13[32] = {0xc3, 0xe3,   0xcd, 0xcc, 0xec, 0xd2, 0xf2,   0xd5,   0xf5,   '{',   '}',
+                                 '\\', '^',    '_',  '|',  '~',  0xc4, 0xe4,   0xd6,   0xf6,   0xdf,  0xa5,
+                                 0xa4, 0x2502, 0xc5, 0xe5, 0xd8, 0xf8, 0x250c, 0x2510, 0x2514, 0x2518};
 
 static void shift_up(chan_t *h)
 {
     int top = h->row - h->rollup + 1;
-    if (top < 1)
-        top = 1;
+    if (top < 1) top = 1;
     for (int r = top; r < h->row; r++)
         memcpy(h->disp[r], h->disp[r + 1], sizeof(h->disp[r]));
     memset(h->disp[h->row], 0, sizeof(h->disp[h->row]));
@@ -426,8 +421,7 @@ static void misc_control(cc608_t *c, int idx, int b2)
     case 0x25:
     case 0x26:
     case 0x27: /* RU2..RU4 */
-        if (h->mode != 2)
-            clear_mem(h->disp);
+        if (h->mode != 2) clear_mem(h->disp);
         h->mode = 2;
         h->rollup = b2 - 0x23;
         h->row = ROWS;
@@ -445,8 +439,7 @@ static void misc_control(cc608_t *c, int idx, int b2)
     case 0x2b: /* RTD */
         if (h->mode != 4) {
             h->mode = 4;
-            if (h->row < 1)
-                h->row = 1;
+            if (h->row < 1) h->row = 1;
         }
         break;
     case 0x2c: /* EDM: erase displayed memory */
@@ -499,7 +492,7 @@ static void misc_control(cc608_t *c, int idx, int b2)
     }
 }
 
-static const int pac_row[8][2] = { { 11, 11 }, { 1, 2 }, { 3, 4 }, { 12, 13 }, { 14, 15 }, { 5, 6 }, { 7, 8 }, { 9, 10 } };
+static const int pac_row[8][2] = {{11, 11}, {1, 2}, {3, 4}, {12, 13}, {14, 15}, {5, 6}, {7, 8}, {9, 10}};
 
 static void pac(cc608_t *c, int idx, int b1, int b2)
 {
@@ -512,8 +505,7 @@ static void pac(cc608_t *c, int idx, int b1, int b2)
     if (h->mode == 2) {
         /* a roll-up keeps writing on its base row; the PAC only moves the base up when it asks for a row
          * above the current one */
-        if (row < h->rollup)
-            row = h->rollup;
+        if (row < h->rollup) row = h->rollup;
         if (h->row != row && h->row >= 1) {
             /* move the rolled rows to the new base */
             cell_t tmp[ROWS + 1][COLS + 1];
@@ -521,16 +513,14 @@ static void pac(cc608_t *c, int idx, int b1, int b2)
             int n = h->rollup;
             for (int i = 0; i < n; i++) {
                 int from = h->row - i, to = row - i;
-                if (from >= 1 && to >= 1)
-                    memcpy(tmp[to], h->disp[from], sizeof(tmp[to]));
+                if (from >= 1 && to >= 1) memcpy(tmp[to], h->disp[from], sizeof(tmp[to]));
             }
             memcpy(h->disp, tmp, sizeof(tmp));
         }
     }
     h->row = row;
     h->col = 1;
-    if (b2 & 0x10)
-        h->col += (b2 >> 1 & 7) * 4;
+    if (b2 & 0x10) h->col += (b2 >> 1 & 7) * 4;
 }
 
 static void control(cc608_t *c, int field, int b1, int b2)
@@ -560,8 +550,7 @@ static void control(cc608_t *c, int field, int b1, int b2)
         break;
     case 0x14:
     case 0x15:
-        if (b2 >= 0x20 && b2 <= 0x2f)
-            misc_control(c, idx, b2);
+        if (b2 >= 0x20 && b2 <= 0x2f) misc_control(c, idx, b2);
         break;
     case 0x17:
         if (b2 >= 0x21 && b2 <= 0x23) {
@@ -577,23 +566,24 @@ static void control(cc608_t *c, int field, int b1, int b2)
 /* ---- XDS ---- */
 
 static const char *const ptype[96] = {
-    "Education", "Entertainment", "Movie", "News", "Religious", "Sports", "Other", "Action", "Advertisement",
-    "Animated", "Anthology", "Automobile", "Awards", "Baseball", "Basketball", "Bulletin", "Business",
-    "Classical", "College", "Combat", "Comedy", "Commentary", "Concert", "Consumer", "Contemporary", "Crime",
-    "Dance", "Documentary", "Drama", "Elementary", "Erotica", "Exercise", "Fantasy", "Farm", "Fashion",
-    "Fiction", "Food", "Football", "Foreign", "Fund Raiser", "Game/Quiz", "Garden", "Golf", "Government",
-    "Health", "High School", "History", "Hobby", "Hockey", "Home", "Horror", "Information", "Instruction",
-    "International", "Interview", "Language", "Legal", "Live", "Local", "Math", "Medical", "Meeting",
-    "Military", "Miniseries", "Music", "Mystery", "National", "Nature", "Police", "Politics", "Premiere",
-    "Prerecorded", "Product", "Professional", "Public", "Racing", "Reading", "Repair", "Repeat", "Review",
-    "Romance", "Science", "Series", "Service", "Shopping", "Soap Opera", "Special", "Suspense", "Talk",
-    "Technical", "Tennis", "Travel", "Variety", "Video", "Weather", "Western"
-};
+    "Education",  "Entertainment", "Movie",       "News",         "Religious",     "Sports",    "Other",
+    "Action",     "Advertisement", "Animated",    "Anthology",    "Automobile",    "Awards",    "Baseball",
+    "Basketball", "Bulletin",      "Business",    "Classical",    "College",       "Combat",    "Comedy",
+    "Commentary", "Concert",       "Consumer",    "Contemporary", "Crime",         "Dance",     "Documentary",
+    "Drama",      "Elementary",    "Erotica",     "Exercise",     "Fantasy",       "Farm",      "Fashion",
+    "Fiction",    "Food",          "Football",    "Foreign",      "Fund Raiser",   "Game/Quiz", "Garden",
+    "Golf",       "Government",    "Health",      "High School",  "History",       "Hobby",     "Hockey",
+    "Home",       "Horror",        "Information", "Instruction",  "International", "Interview", "Language",
+    "Legal",      "Live",          "Local",       "Math",         "Medical",       "Meeting",   "Military",
+    "Miniseries", "Music",         "Mystery",     "National",     "Nature",        "Police",    "Politics",
+    "Premiere",   "Prerecorded",   "Product",     "Professional", "Public",        "Racing",    "Reading",
+    "Repair",     "Repeat",        "Review",      "Romance",      "Science",       "Series",    "Service",
+    "Shopping",   "Soap Opera",    "Special",     "Suspense",     "Talk",          "Technical", "Tennis",
+    "Travel",     "Variety",       "Video",       "Weather",      "Western"};
 
 static void xds_log(cc608_t *c, int cls, int type, const char *s)
 {
-    if (type < 0 || type > 127)
-        return;
+    if (type < 0 || type > 127) return;
     char *last = c->xlast[cls][type];
     if (!strncmp(last, s, sizeof(c->xlast[0][0]) - 1) && last[0])
         return; /* sent again unchanged: the broadcaster repeats these every few seconds */
@@ -607,33 +597,32 @@ static void xds_text(const uint8_t *d, int n, char *out, size_t cap)
 {
     size_t k = 0;
     for (int i = 0; i < n && k + 1 < cap; i++)
-        if (d[i] >= 0x20 && d[i] < 0x7f)
-            out[k++] = (char)d[i];
+        if (d[i] >= 0x20 && d[i] < 0x7f) out[k++] = (char)d[i];
     while (k && out[k - 1] == ' ')
         k--;
     out[k] = 0;
 }
 
-static const char *const lang[8] = { "Unknown", "English", "Spanish", "French", "German", "Italian", "Other", "None" };
-static const char *const atype_main[8] = { "Unknown", "Mono", "Simulated stereo", "Stereo", "Stereo surround",
-                                           "Data service", "Other", "None" };
-static const char *const atype_sap[8] = { "Unknown", "Mono", "Video descriptions", "Non-program audio",
-                                          "Special effects", "Data service", "Other", "None" };
-static const char *const cgms[4] = { "copying permitted", "no more copies", "one generation of copies",
-                                     "no copying permitted" };
-static const char *const aps[4] = { "no analog protection", "PSP on", "PSP on, 2-line split burst",
-                                    "PSP on, 4-line split burst" };
-static const char *const dow[8] = { "?", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-static const char *const mon[13] = { "?", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
-                                     "Nov", "Dec" };
+static const char *const lang[8] = {"Unknown", "English", "Spanish", "French", "German", "Italian", "Other", "None"};
+static const char *const atype_main[8] = {
+    "Unknown", "Mono", "Simulated stereo", "Stereo", "Stereo surround", "Data service", "Other", "None"};
+static const char *const atype_sap[8] = {
+    "Unknown", "Mono", "Video descriptions", "Non-program audio", "Special effects", "Data service", "Other", "None"};
+static const char *const cgms[4] = {"copying permitted", "no more copies", "one generation of copies",
+                                    "no copying permitted"};
+static const char *const aps[4] = {"no analog protection", "PSP on", "PSP on, 2-line split burst",
+                                   "PSP on, 4-line split burst"};
+static const char *const dow[8] = {"?", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+static const char *const mon[13] = {"?",   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
 /* Content advisory (CEA-608-E 9.5.1.5): the rating system is in a1 a0 (and a3 a2 for the Canadian ones) */
 static void advisory(const uint8_t *d, int n, char *s, size_t cap)
 {
-    static const char *const mpa[8] = { "N/A", "G", "PG", "PG-13", "R", "NC-17", "X", "Not rated" };
-    static const char *const tv[8] = { "None", "TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "None" };
-    static const char *const cen[8] = { "E", "C", "C8+", "G", "PG", "14+", "18+", "Invalid" };
-    static const char *const cfr[8] = { "E", "G", "8 ans +", "13 ans +", "16 ans +", "18 ans +", "Invalid", "Invalid" };
+    static const char *const mpa[8] = {"N/A", "G", "PG", "PG-13", "R", "NC-17", "X", "Not rated"};
+    static const char *const tv[8] = {"None", "TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "None"};
+    static const char *const cen[8] = {"E", "C", "C8+", "G", "PG", "14+", "18+", "Invalid"};
+    static const char *const cfr[8] = {"E", "G", "8 ans +", "13 ans +", "16 ans +", "18 ans +", "Invalid", "Invalid"};
     if (n < 2) {
         snprintf(s, cap, "Rating: ?");
         return;
@@ -644,17 +633,12 @@ static void advisory(const uint8_t *d, int n, char *s, size_t cap)
     } else if (!a1) { /* U.S. TV Parental Guidelines */
         int k = appendf(s, cap, 0, "Rating: %s", tv[c2 & 7]);
         int g = c2 & 7;
-        if (g == 2 && (c2 & 0x20))
-            k = appendf(s, cap, k, " Fantasy Violence");
+        if (g == 2 && (c2 & 0x20)) k = appendf(s, cap, k, " Fantasy Violence");
         if (g == 4 || g == 5 || g == 6) {
-            if (c2 & 0x20)
-                k = appendf(s, cap, k, " Violence");
-            if (c2 & 0x10)
-                k = appendf(s, cap, k, " Sexual Situations");
-            if (c2 & 0x08)
-                k = appendf(s, cap, k, " Adult Language");
-            if ((g == 4 || g == 5) && (c1 & 0x20))
-                appendf(s, cap, k, " Suggestive Dialogue");
+            if (c2 & 0x20) k = appendf(s, cap, k, " Violence");
+            if (c2 & 0x10) k = appendf(s, cap, k, " Sexual Situations");
+            if (c2 & 0x08) k = appendf(s, cap, k, " Adult Language");
+            if ((g == 4 || g == 5) && (c1 & 0x20)) appendf(s, cap, k, " Suggestive Dialogue");
         }
     } else { /* a1 a0 = 1 1: a3 a2 pick the Canadian systems */
         const int a2 = (c1 >> 5) & 1, a3 = (c2 >> 3) & 1;
@@ -689,10 +673,9 @@ static int program_info(cc608_t *c, int slot, int type, const uint8_t *d, int n,
         int k = appendf(s, sizeof(s), 0, "%sCaption services:", pre);
         for (int i = 0; i < n && i < 8; i++) {
             int b = d[i];
-            k = appendf(s, sizeof(s), k, "%s %s F%d C%d %s", i ? "," : "", lang[(b >> 3) & 7],
-                        1 + ((b >> 2) & 1), 1 + ((b >> 1) & 1), (b & 1) ? "Text" : "Caption");
-            if (k >= (int)sizeof(s) - 40)
-                break;
+            k = appendf(s, sizeof(s), k, "%s %s F%d C%d %s", i ? "," : "", lang[(b >> 3) & 7], 1 + ((b >> 2) & 1),
+                        1 + ((b >> 1) & 1), (b & 1) ? "Text" : "Caption");
+            if (k >= (int)sizeof(s) - 40) break;
         }
         xds_log(c, slot, type, s);
         return 1;
@@ -741,15 +724,11 @@ static void xds_packet(cc608_t *c, int slot)
             if (n >= 2) {
                 int len = (d[1] & 0x3f) * 60 + (d[0] & 0x3f);
                 int off = 0, el = -1, sec = -1;
-                if (n >= 4)
-                    el = (d[3] & 0x3f) * 60 + (d[2] & 0x3f);
-                if (n >= 6)
-                    sec = d[4] & 0x3f;
+                if (n >= 4) el = (d[3] & 0x3f) * 60 + (d[2] & 0x3f);
+                if (n >= 6) sec = d[4] & 0x3f;
                 off = appendf(s, sizeof(s), 0, "%sProgram length %d:%02d", pre, len / 60, len % 60);
-                if (el >= 0)
-                    off = appendf(s, sizeof(s), off, ", elapsed %d:%02d", el / 60, el % 60);
-                if (sec >= 0)
-                    appendf(s, sizeof(s), off, ":%02d", sec);
+                if (el >= 0) off = appendf(s, sizeof(s), off, ", elapsed %d:%02d", el / 60, el % 60);
+                if (sec >= 0) appendf(s, sizeof(s), off, ":%02d", sec);
                 /* the elapsed time changes every minute: keep it out of the repeat check */
                 xds_log(c, slot, type, s);
             }
@@ -763,15 +742,13 @@ static void xds_packet(cc608_t *c, int slot)
             int k = appendf(s, sizeof(s), 0, "%sProgram type: ", pre);
             for (int i = 0; i < n; i++) {
                 int b = d[i] & 0x7f;
-                if (b >= 0x20 && b < 0x80)
-                    k = appendf(s, sizeof(s), k, "%s%s", i ? ", " : "", ptype[b - 0x20]);
+                if (b >= 0x20 && b < 0x80) k = appendf(s, sizeof(s), k, "%s%s", i ? ", " : "", ptype[b - 0x20]);
             }
             xds_log(c, slot, type, s);
             return;
         }
         default:
-            if (program_info(c, slot, type, d, n, pre))
-                return;
+            if (program_info(c, slot, type, d, n, pre)) return;
             break;
         }
     } else if (slot == 3) { /* channel */
@@ -795,8 +772,8 @@ static void xds_packet(cc608_t *c, int slot)
             return;
         case 0x04:
             if (n >= 4) {
-                snprintf(s, sizeof(s), "Transmission signal ID: %04x", ((d[0] & 0xf) << 12) | ((d[1] & 0xf) << 8) |
-                                                                         ((d[2] & 0xf) << 4) | (d[3] & 0xf));
+                snprintf(s, sizeof(s), "Transmission signal ID: %04x",
+                         ((d[0] & 0xf) << 12) | ((d[1] & 0xf) << 8) | ((d[2] & 0xf) << 4) | (d[3] & 0xf));
                 xds_log(c, slot, type, s);
             }
             return;
@@ -809,33 +786,31 @@ static void xds_packet(cc608_t *c, int slot)
             if (n >= 4 && (d[1] & 0x1f) < 24 && (d[0] & 0x3f) < 60 && (d[3] & 0x0f) >= 1 && (d[3] & 0x0f) <= 12) {
                 int k = appendf(s, sizeof(s), 0, "Time of day (UTC): %02d:%02d %s %d", d[1] & 0x1f, d[0] & 0x3f,
                                 mon[d[3] & 0x0f], d[2] & 0x1f);
-                if (n >= 6)
-                    k = appendf(s, sizeof(s), k, " %d, %s", 1990 + (d[5] & 0x3f), dow[d[4] & 7]);
-                if (d[1] & 0x20)
-                    k = appendf(s, sizeof(s), k, ", daylight saving");
-                if (d[3] & 0x10)
-                    appendf(s, sizeof(s), k, ", tape delayed");
+                if (n >= 6) k = appendf(s, sizeof(s), k, " %d, %s", 1990 + (d[5] & 0x3f), dow[d[4] & 7]);
+                if (d[1] & 0x20) k = appendf(s, sizeof(s), k, ", daylight saving");
+                if (d[3] & 0x10) appendf(s, sizeof(s), k, ", tape delayed");
                 xds_log(c, slot, type, s); /* once a minute, as the minute changes */
             }
             return;
         case 0x04:
             if (n >= 1) {
-                snprintf(s, sizeof(s), "Time zone: UTC-%d%s", d[0] & 0x1f, d[0] & 0x20 ? " (observes daylight saving)" : "");
+                snprintf(s, sizeof(s), "Time zone: UTC-%d%s", d[0] & 0x1f,
+                         d[0] & 0x20 ? " (observes daylight saving)" : "");
                 xds_log(c, slot, type, s);
             }
             return;
         default:
             break;
         }
-    }
-    else if (slot == 5 && type == 0x02) { /* weather message */
+    } else if (slot == 5 && type == 0x02) { /* weather message */
         xds_text(d, n, t, sizeof(t));
         snprintf(s, sizeof(s), "Weather: %s", t);
         xds_log(c, slot, type, s);
         return;
     }
     /* anything else: class and type, and the bytes */
-    static const char *const cname[8] = { "?", "Current", "Future", "Channel", "Misc", "Public service", "Reserved", "Private" };
+    static const char *const cname[8] = {"?",    "Current",        "Future",   "Channel",
+                                         "Misc", "Public service", "Reserved", "Private"};
     int k = appendf(s, sizeof(s), 0, "%s type %02x:", cname[slot & 7], type);
     for (int i = 0; i < n && i < 16; i++)
         k = appendf(s, sizeof(s), k, " %02x", d[i]);
@@ -848,16 +823,14 @@ static void xds_pair(cc608_t *c, int b1, int b2)
         if (c->xcur >= 0) {
             int slot = c->xcur;
             c->xsum[slot] += 0x0f + b2;
-            if ((c->xsum[slot] & 0x7f) == 0)
-                xds_packet(c, slot);
+            if ((c->xsum[slot] & 0x7f) == 0) xds_packet(c, slot);
             c->xcur = -1;
         }
         return;
     }
     if (b1 >= 0x01 && b1 <= 0x0e) {
         int slot = (b1 + 1) / 2;
-        if (slot >= XDS_CLASSES)
-            return;
+        if (slot >= XDS_CLASSES) return;
         if (b1 & 1) { /* start */
             c->xlen[slot] = 0;
             c->xsum[slot] = 0;
@@ -873,10 +846,8 @@ static void xds_pair(cc608_t *c, int b1, int b2)
     if (c->xcur >= 0) { /* data */
         int slot = c->xcur;
         c->xsum[slot] += b1 + b2;
-        if (c->xlen[slot] < XDS_MAX)
-            c->xdata[slot][c->xlen[slot]++] = (uint8_t)b1;
-        if (b2 && c->xlen[slot] < XDS_MAX)
-            c->xdata[slot][c->xlen[slot]++] = (uint8_t)b2;
+        if (c->xlen[slot] < XDS_MAX) c->xdata[slot][c->xlen[slot]++] = (uint8_t)b1;
+        if (b2 && c->xlen[slot] < XDS_MAX) c->xdata[slot][c->xlen[slot]++] = (uint8_t)b2;
     }
 }
 
@@ -900,8 +871,7 @@ void cc608_pair(cc608_t *c, int field, uint8_t r1, uint8_t r2)
         return;
     }
     int b1 = r1 & 0x7f, b2 = r2 & 0x7f;
-    if (!b1 && !b2)
-        return; /* padding */
+    if (!b1 && !b2) return; /* padding */
     /* one byte failed its parity (47 CFR 79.101): a command is dropped, a character shows as a solid block */
     if (!ok2) {
         if (b1 >= 0x10 && b1 < 0x20) {
@@ -916,8 +886,7 @@ void cc608_pair(cc608_t *c, int field, uint8_t r1, uint8_t r2)
     }
     c->count[field]++;
     if (b1 < 0x10) {
-        if (field == 1)
-            xds_pair(c, b1, b2);
+        if (field == 1) xds_pair(c, b1, b2);
         return;
     }
     if (b1 < 0x20) { /* a command; broadcasters send every one twice */
@@ -938,8 +907,7 @@ void cc608_pair(cc608_t *c, int field, uint8_t r1, uint8_t r2)
     }
     int idx = c->active[field];
     put(c, idx, basic(b1));
-    if (b2 >= 0x20)
-        put(c, idx, basic(b2));
+    if (b2 >= 0x20) put(c, idx, basic(b2));
 }
 
 /* ---- from a frame ---- */
@@ -947,17 +915,14 @@ void cc608_pair(cc608_t *c, int field, uint8_t r1, uint8_t r2)
 void cc608_frame(cc608_t *c, const uint8_t *yuyv, int width, int height, int top_first)
 {
     uint8_t y[MAXN];
-    if (width < 400 || width > MAXN)
-        return;
+    if (width < 400 || width > MAXN) return;
     const size_t stride = (size_t)width * 2;
     for (int f = 0; f < 2; f++) {
         int parity = (f == 0) == (top_first != 0) ? 0 : 1; /* the first field is the top one when top_first */
         int order[4], n = 0;
-        if (c->pref[f] >= 0)
-            order[n++] = c->pref[f];
+        if (c->pref[f] >= 0) order[n++] = c->pref[f];
         for (int r = 0; r < 4; r++)
-            if (r != c->pref[f])
-                order[n++] = r;
+            if (r != c->pref[f]) order[n++] = r;
         int found = 0;
         if (c->pref[f] < 0 && c->miss[f] > 30 && (c->miss[f] & 3)) { /* nothing for a second: look every 4th frame */
             c->miss[f]++;
@@ -965,8 +930,7 @@ void cc608_frame(cc608_t *c, const uint8_t *yuyv, int width, int height, int top
         }
         for (int i = 0; i < n && !found; i++) {
             int row = order[i] * 2 + parity;
-            if (row >= height)
-                continue;
+            if (row >= height) continue;
             const uint8_t *src = yuyv + (size_t)row * stride;
             for (int x = 0; x < width; x++)
                 y[x] = src[x * 2];

@@ -41,11 +41,11 @@ typedef enum {
 } elgato_norm_t;
 
 typedef struct {
-    const uint8_t *data;   /* interleaved YUYV (Y0 Cb Y1 Cr), stride = width*2 */
+    const uint8_t *data; /* interleaved YUYV (Y0 Cb Y1 Cr), stride = width*2 */
     int width;
     int height;
     uint64_t sequence;
-    int top_field_first;   /* always 1 */
+    int top_field_first; /* always 1 */
 } elgato_frame_t;
 
 typedef void (*elgato_frame_cb)(const elgato_frame_t *frame, void *user);
@@ -108,12 +108,12 @@ void elgato_set_verbose(int level);
 #define ELGATO_LINE_BYTES  (ELGATO_WIDTH * 2)
 
 typedef struct {
-    uint8_t *buf;             /* carry-over plus the payload being scanned */
-    size_t cap, tail;         /* tail: bytes kept from the previous payload */
-    uint8_t *top, *bottom;    /* FIELD_LINES * LINE_BYTES each */
-    uint8_t *frame;           /* WIDTH * HEIGHT * 2, YUYV */
-    int code;                 /* code of the field being collected, -1 = none */
-    int rows, bad;            /* lines kept in the current field; any of the wrong length */
+    uint8_t *buf;          /* carry-over plus the payload being scanned */
+    size_t cap, tail;      /* tail: bytes kept from the previous payload */
+    uint8_t *top, *bottom; /* FIELD_LINES * LINE_BYTES each */
+    uint8_t *frame;        /* WIDTH * HEIGHT * 2, YUYV */
+    int code;              /* code of the field being collected, -1 = none */
+    int rows, bad;         /* lines kept in the current field; any of the wrong length */
     int have_top, synchronized;
     uint64_t sequence;
     elgato_frame_cb cb;
