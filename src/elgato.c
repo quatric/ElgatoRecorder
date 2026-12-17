@@ -18,34 +18,33 @@
 #include <unistd.h>
 
 /* bridge registers and requests (Linux cx231xx) */
-#define REG_TRANSPORT  0x04
-#define REG_ENDPOINTS  0x18
-#define REG_POWER      0x74
-#define REQ_REG_WRITE  0x0C
-#define REQ_REG_READ   0x0D
-#define REG_ALL_BYTES  0x0F
-#define AFE_ADDR       0x30
-#define DECODER_ADDR   0x44
+#define REG_TRANSPORT   0x04
+#define REG_ENDPOINTS   0x18
+#define REG_POWER       0x74
+#define REQ_REG_WRITE   0x0C
+#define REQ_REG_READ    0x0D
+#define REG_ALL_BYTES   0x0F
+#define AFE_ADDR        0x30
+#define DECODER_ADDR    0x44
 
-#define CONTROL_IFACE  1
-#define AUDIO_IFACE    2
-#define VIDEO_IFACE    3
-#define VIDEO_EP       0x84
-#define AUDIO_EP       0x83
-#define VIDEO_ALT      3
-#define AUDIO_ALT      1
-#define VIDEO_PACKET   2892
-#define AUDIO_PACKET   28
-#define PACKETS        256
-#define NUM_XFERS      6
+#define CONTROL_IFACE   1
+#define AUDIO_IFACE     2
+#define VIDEO_IFACE     3
+#define VIDEO_EP        0x84
+#define AUDIO_EP        0x83
+#define VIDEO_ALT       3
+#define AUDIO_ALT       1
+#define VIDEO_PACKET    2892
+#define AUDIO_PACKET    28
+#define PACKETS         256
+#define NUM_XFERS       6
 #define CTRL_TIMEOUT_MS 2000
 
 static int g_verbose;
 
 static void dbg(int level, const char *fmt, ...)
 {
-    if (g_verbose < level)
-        return;
+    if (g_verbose < level) return;
     va_list ap;
     va_start(ap, fmt);
     fputs("elgato: ", stderr);
@@ -54,17 +53,26 @@ static void dbg(int level, const char *fmt, ...)
     va_end(ap);
 }
 
-void elgato_set_verbose(int level) { g_verbose = level; }
+void elgato_set_verbose(int level)
+{
+    g_verbose = level;
+}
 
 const char *elgato_strerror(int err)
 {
     switch (err) {
-    case ELGATO_ERR_NO_DEVICE: return "No Elgato capture device found";
-    case ELGATO_ERR_I2C: return "I2C transfer failed";
-    case ELGATO_ERR_TIMEOUT: return "timed out waiting for the device";
-    case ELGATO_ERR_NO_MEMORY: return "out of memory";
-    case ELGATO_ERR_NORM: return "only NTSC is supported";
-    case ELGATO_ERR_READBACK: return "a bridge register did not keep the value written to it";
+    case ELGATO_ERR_NO_DEVICE:
+        return "No Elgato capture device found";
+    case ELGATO_ERR_I2C:
+        return "I2C transfer failed";
+    case ELGATO_ERR_TIMEOUT:
+        return "timed out waiting for the device";
+    case ELGATO_ERR_NO_MEMORY:
+        return "out of memory";
+    case ELGATO_ERR_NORM:
+        return "only NTSC is supported";
+    case ELGATO_ERR_READBACK:
+        return "a bridge register did not keep the value written to it";
     case ELGATO_ERR_NO_DRIVER:
         return "an Elgato is plugged in, but its video function (MI_01) does not have the WinUSB "
                "driver, so it cannot be opened";
@@ -72,7 +80,10 @@ const char *elgato_strerror(int err)
     return libusb_strerror((enum libusb_error)err);
 }
 
-static void msleep(int ms) { usleep((useconds_t)ms * 1000); }
+static void msleep(int ms)
+{
+    usleep((useconds_t)ms * 1000);
+}
 
 /* ---- the field parser ---- */
 
@@ -120,8 +131,7 @@ static void end_field(elgato_parser_t *p)
     }
     int have = p->have_top;
     p->have_top = 0;
-    if (!complete || !have)
-        return;
+    if (!complete || !have) return;
     for (int i = 0; i < ELGATO_FIELD_LINES; i++)
         for (int f = 0; f < 2; f++) {
             const uint8_t *s = (f ? p->bottom : p->top) + (size_t)i * ELGATO_LINE_BYTES;
@@ -132,22 +142,19 @@ static void end_field(elgato_parser_t *p)
             }
         }
     if (p->cb) {
-        elgato_frame_t fr = { p->frame, ELGATO_WIDTH, ELGATO_HEIGHT, p->sequence++, 1 };
+        elgato_frame_t fr = {p->frame, ELGATO_WIDTH, ELGATO_HEIGHT, p->sequence++, 1};
         p->cb(&fr, p->user);
     }
 }
 
 int elgato_parser_feed(elgato_parser_t *p, const uint8_t *data, size_t len)
 {
-    if (!len)
-        return 0;
-    if (!data)
-        return ELGATO_ERR_NO_MEMORY;
+    if (!len) return 0;
+    if (!data) return ELGATO_ERR_NO_MEMORY;
     size_t n = p->tail + len;
     if (n + 16 > p->cap) {
         uint8_t *nb = realloc(p->buf, n + 4096);
-        if (!nb)
-            return ELGATO_ERR_NO_MEMORY;
+        if (!nb) return ELGATO_ERR_NO_MEMORY;
         p->buf = nb;
         p->cap = n + 4096;
     }
@@ -157,8 +164,7 @@ int elgato_parser_feed(elgato_parser_t *p, const uint8_t *data, size_t len)
     size_t i = 0;
     while (n >= 4 && i + 3 < n) {
         uint8_t *f = memchr(b + i, 0xff, n - 3 - i);
-        if (!f)
-            break;
+        if (!f) break;
         size_t m = (size_t)(f - b);
         if (f[1] || f[2] || (f[3] != 0x80 && f[3] != 0xc0)) {
             i = m + 1;
@@ -174,8 +180,7 @@ int elgato_parser_feed(elgato_parser_t *p, const uint8_t *data, size_t len)
                     p->bad = 1;
                 p->rows++;
             }
-            if (code != p->code)
-                end_field(p);
+            if (code != p->code) end_field(p);
         }
         p->code = code;
         prev = (long)m;
@@ -217,7 +222,7 @@ typedef struct iso_stream {
     void (*sink)(struct elgato *dev, const uint8_t *p, size_t len);
     struct libusb_transfer *xfers[NUM_XFERS];
     uint8_t *bufs[NUM_XFERS];
-    uint8_t *join;           /* a transfer's valid packets, back to back */
+    uint8_t *join; /* a transfer's valid packets, back to back */
     volatile int running;
     int active;
     int align; /* bytes in a whole sample frame; 0 = no trimming */
@@ -270,24 +275,20 @@ static int ctl(elgato_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_
 
 static int bridge_read(elgato_t *dev, uint16_t reg, uint32_t *out)
 {
-    uint8_t b[4] = { 0 };
+    uint8_t b[4] = {0};
     int r = ctl(dev, 0xC0, REQ_REG_READ, REG_ALL_BYTES, reg, b, 4);
-    if (!r)
-        *out = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+    if (!r) *out = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
     return r;
 }
 
 static int bridge_write_checked(elgato_t *dev, uint16_t reg, uint32_t v)
 {
-    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
     int r = ctl(dev, 0x40, REQ_REG_WRITE, REG_ALL_BYTES, reg, b, 4);
-    if (r)
-        return r;
-    if (reg == REG_POWER)
-        msleep(20);
+    if (r) return r;
+    if (reg == REG_POWER) msleep(20);
     uint32_t back;
-    if ((r = bridge_read(dev, reg, &back)))
-        return r;
+    if ((r = bridge_read(dev, reg, &back))) return r;
     if (back != v) {
         dbg(0, "bridge register 0x%02x read back 0x%08x, expected 0x%08x", reg, back, v);
         return ELGATO_ERR_READBACK;
@@ -297,17 +298,16 @@ static int bridge_write_checked(elgato_t *dev, uint16_t reg, uint32_t v)
 
 static int i2c_read(elgato_t *dev, int device, int reg, int alen, int size, uint32_t *out)
 {
-    uint8_t b[4] = { 0 };
+    uint8_t b[4] = {0};
     uint16_t value = (uint16_t)((device << 9) | 0x20 | (alen << 2) | 1);
     int r = ctl(dev, 0xC0, 4, value, (uint16_t)reg, b, size);
-    if (!r)
-        *out = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+    if (!r) *out = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
     return r;
 }
 
 static int i2c_write(elgato_t *dev, int device, int reg, int alen, int size, uint32_t v)
 {
-    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
     uint16_t value = (uint16_t)((device << 9) | 0x20 | (alen << 2) | 1);
     return ctl(dev, 0x40, 0, value, (uint16_t)reg, b, size);
 }
@@ -325,13 +325,16 @@ static int change(elgato_t *dev, int device, int reg, int size, uint32_t clear, 
 {
     uint32_t prev;
     int r = i2c_read(dev, device, reg, alen, size, &prev);
-    if (r)
-        return r;
-    jpush(dev, (journal_t){ J_I2C, (uint8_t)device, (uint8_t)alen, (uint8_t)size, (uint16_t)reg, prev });
+    if (r) return r;
+    jpush(dev, (journal_t){J_I2C, (uint8_t)device, (uint8_t)alen, (uint8_t)size, (uint16_t)reg, prev});
     return i2c_write(dev, device, reg, alen, size, (prev & ~clear) | enable);
 }
 
-#define TRY(x) do { int r_ = (x); if (r_) return r_; } while (0)
+#define TRY(x)                                                                                                         \
+    do {                                                                                                               \
+        int r_ = (x);                                                                                                  \
+        if (r_) return r_;                                                                                             \
+    } while (0)
 #define DEC(reg, size, clear, enable) TRY(change(dev, DECODER_ADDR, reg, size, clear, enable, 2))
 
 /* the bridge's own bits in a register, saved for close */
@@ -339,21 +342,20 @@ static int bridge_or(elgato_t *dev, uint16_t reg, uint32_t mask)
 {
     uint32_t prev;
     TRY(bridge_read(dev, reg, &prev));
-    jpush(dev, (journal_t){ J_BRIDGE, 0, 0, 4, reg, prev });
+    jpush(dev, (journal_t){J_BRIDGE, 0, 0, 4, reg, prev});
     return bridge_write_checked(dev, reg, prev | mask);
 }
 
 /* The analog front end must be clocked and calibrated before the decoder answers. */
 static int clock_front_end(elgato_t *dev)
 {
-    static const int saved[] = { 0x00, 0x01, 0x02, 0x05, 0x08, 0x0B, 0x23, 0x43, 0x63, 0x27, 0x47, 0x67,
-                                 0x22, 0x42, 0x62 };
-    static const int clamps[] = { 0x23, 0x43, 0x63 }, reset[] = { 0x27, 0x47, 0x67 },
-                     calibration[] = { 0x22, 0x42, 0x62 };
+    static const int saved[] = {0x00, 0x01, 0x02, 0x05, 0x08, 0x0B, 0x23, 0x43,
+                                0x63, 0x27, 0x47, 0x67, 0x22, 0x42, 0x62};
+    static const int clamps[] = {0x23, 0x43, 0x63}, reset[] = {0x27, 0x47, 0x67}, calibration[] = {0x22, 0x42, 0x62};
     for (size_t i = 0; i < sizeof(saved) / sizeof(saved[0]); i++) {
         uint32_t v;
         TRY(i2c_read(dev, AFE_ADDR, saved[i], 2, 1, &v));
-        jpush(dev, (journal_t){ J_I2C, AFE_ADDR, 2, 1, (uint16_t)saved[i], v });
+        jpush(dev, (journal_t){J_I2C, AFE_ADDR, 2, 1, (uint16_t)saved[i], v});
     }
     TRY(i2c_write(dev, AFE_ADDR, 0x01, 2, 1, 0x3C));
     TRY(i2c_write(dev, AFE_ADDR, 0x00, 2, 1, 0x42));
@@ -392,8 +394,7 @@ static int clock_front_end(elgato_t *dev)
 static int route_input(elgato_t *dev, int composite)
 {
     TRY(change(dev, AFE_ADDR, 0x028, 1, 0x30, composite ? 0x10 : 0, 2));
-    if (!composite)
-        TRY(change(dev, AFE_ADDR, 0x048, 1, 0x30, 0, 2));
+    if (!composite) TRY(change(dev, AFE_ADDR, 0x048, 1, 0x30, 0, 2));
     /* ADC2 carries chroma in S-Video mode, and its audio route is cleared */
     DEC(0x104, 4, 0x01FFB1A0, composite ? 0x01000010 : 0x01001010);
     DEC(0x400, 4, 0x60F, composite ? 0x21 : 0x221);
@@ -402,21 +403,19 @@ static int route_input(elgato_t *dev, int composite)
 
 int elgato_init(elgato_t *dev, elgato_input_t input, elgato_norm_t norm)
 {
-    if (!dev)
-        return ELGATO_ERR_NO_DEVICE;
-    if (norm == ELGATO_NORM_PAL)
-        return ELGATO_ERR_NORM;
+    if (!dev) return ELGATO_ERR_NO_DEVICE;
+    if (norm == ELGATO_NORM_PAL) return ELGATO_ERR_NORM;
     int r = libusb_claim_interface(dev->h, CONTROL_IFACE);
     if (r) {
         dbg(0, "cannot claim interface %d: %s", CONTROL_IFACE, libusb_strerror(r));
         return r;
     }
-    jpush(dev, (journal_t){ J_RELEASE, 0, 0, 0, CONTROL_IFACE, 0 });
+    jpush(dev, (journal_t){J_RELEASE, 0, 0, 0, CONTROL_IFACE, 0});
 
     uint32_t power;
     TRY(bridge_read(dev, REG_POWER, &power));
-    jpush(dev, (journal_t){ J_BRIDGE, 0, 0, 4, REG_POWER, power });
-    static const uint32_t stages[] = { 0x08, 0x48, 0x78 };
+    jpush(dev, (journal_t){J_BRIDGE, 0, 0, 4, REG_POWER, power});
+    static const uint32_t stages[] = {0x08, 0x48, 0x78};
     for (int i = 0; i < 3; i++)
         TRY(bridge_write_checked(dev, REG_POWER, (power & ~0x17Fu) | stages[i]));
     TRY(clock_front_end(dev));
@@ -457,8 +456,7 @@ int elgato_init(elgato_t *dev, elgato_input_t input, elgato_norm_t norm)
 int elgato_set_input(elgato_t *dev, elgato_input_t input)
 {
     int r = route_input(dev, input == ELGATO_INPUT_COMPOSITE);
-    if (!r)
-        dev->input = input;
+    if (!r) dev->input = input;
     return r;
 }
 
@@ -473,13 +471,47 @@ int elgato_get_info(elgato_t *dev, elgato_info_t *info)
     return 0;
 }
 
-elgato_norm_t elgato_current_norm(elgato_t *dev) { (void)dev; return ELGATO_NORM_NTSC; }
-int elgato_set_show_line21(elgato_t *dev, int on) { (void)dev; (void)on; return 0; }
-int elgato_set_brightness(elgato_t *dev, int v) { (void)dev; (void)v; return 0; }
-int elgato_set_contrast(elgato_t *dev, int v) { (void)dev; (void)v; return 0; }
-int elgato_set_saturation(elgato_t *dev, int v) { (void)dev; (void)v; return 0; }
-int elgato_set_hue(elgato_t *dev, int v) { (void)dev; (void)v; return 0; }
-int elgato_set_sharpness(elgato_t *dev, int v) { (void)dev; (void)v; return 0; }
+elgato_norm_t elgato_current_norm(elgato_t *dev)
+{
+    (void)dev;
+    return ELGATO_NORM_NTSC;
+}
+int elgato_set_show_line21(elgato_t *dev, int on)
+{
+    (void)dev;
+    (void)on;
+    return 0;
+}
+int elgato_set_brightness(elgato_t *dev, int v)
+{
+    (void)dev;
+    (void)v;
+    return 0;
+}
+int elgato_set_contrast(elgato_t *dev, int v)
+{
+    (void)dev;
+    (void)v;
+    return 0;
+}
+int elgato_set_saturation(elgato_t *dev, int v)
+{
+    (void)dev;
+    (void)v;
+    return 0;
+}
+int elgato_set_hue(elgato_t *dev, int v)
+{
+    (void)dev;
+    (void)v;
+    return 0;
+}
+int elgato_set_sharpness(elgato_t *dev, int v)
+{
+    (void)dev;
+    (void)v;
+    return 0;
+}
 
 /* ---- open and close ---- */
 
@@ -499,8 +531,7 @@ static int is_wanted(const struct libusb_device_descriptor *d, uint16_t vid, uin
 
 /* Walk the bus instead of libusb_open_device_with_vid_pid(), which hides why
  * a device that is plugged in could not be opened (on Windows: no WinUSB). */
-static libusb_device_handle *find_and_open(libusb_context *ctx, uint16_t vid, uint16_t pid, int *found,
-                                           int *open_err)
+static libusb_device_handle *find_and_open(libusb_context *ctx, uint16_t vid, uint16_t pid, int *found, int *open_err)
 {
     libusb_device **list;
     libusb_device_handle *h = NULL;
@@ -512,13 +543,11 @@ static libusb_device_handle *find_and_open(libusb_context *ctx, uint16_t vid, ui
     for (ssize_t i = 0; i < n && !h; i++) {
         struct libusb_device_descriptor d;
         const char *name = NULL;
-        if (libusb_get_device_descriptor(list[i], &d) || !is_wanted(&d, vid, pid, &name))
-            continue;
+        if (libusb_get_device_descriptor(list[i], &d) || !is_wanted(&d, vid, pid, &name)) continue;
         (*found)++;
         int r = libusb_open(list[i], &h);
         if (r) {
-            dbg(0, "found %s (%04x:%04x) but cannot open it: %s", name, d.idVendor, d.idProduct,
-                libusb_strerror(r));
+            dbg(0, "found %s (%04x:%04x) but cannot open it: %s", name, d.idVendor, d.idProduct, libusb_strerror(r));
             *open_err = r;
             h = NULL;
         } else {
@@ -532,8 +561,7 @@ static libusb_device_handle *find_and_open(libusb_context *ctx, uint16_t vid, ui
 int elgato_open(elgato_t **out, uint16_t vid, uint16_t pid)
 {
     elgato_t *dev = calloc(1, sizeof(*dev));
-    if (!dev)
-        return ELGATO_ERR_NO_MEMORY;
+    if (!dev) return ELGATO_ERR_NO_MEMORY;
     int r = libusb_init_context(&dev->ctx, NULL, 0);
     if (r) {
         free(dev);
@@ -544,11 +572,9 @@ int elgato_open(elgato_t **out, uint16_t vid, uint16_t pid)
     if (!dev->h) {
         libusb_exit(dev->ctx);
         free(dev);
-        if (!found)
-            return ELGATO_ERR_NO_DEVICE;
+        if (!found) return ELGATO_ERR_NO_DEVICE;
 #ifdef _WIN32
-        if (err == LIBUSB_ERROR_NOT_SUPPORTED || err == LIBUSB_ERROR_NOT_FOUND)
-            return ELGATO_ERR_NO_DRIVER;
+        if (err == LIBUSB_ERROR_NOT_SUPPORTED || err == LIBUSB_ERROR_NOT_FOUND) return ELGATO_ERR_NO_DRIVER;
 #endif
         return err ? err : ELGATO_ERR_NO_DEVICE;
     }
@@ -564,14 +590,12 @@ static void verify_alternates(elgato_t *dev)
 {
     int found = 0, err = 0;
     libusb_device_handle *h = find_and_open(dev->ctx, 0, 0, &found, &err);
-    if (!h)
-        return;
+    if (!h) return;
     if (libusb_claim_interface(h, CONTROL_IFACE) == 0) {
-        const int ifaces[] = { VIDEO_IFACE, AUDIO_IFACE };
+        const int ifaces[] = {VIDEO_IFACE, AUDIO_IFACE};
         for (int i = 0; i < 2; i++) {
             uint8_t alt = 0xff;
-            if (libusb_claim_interface(h, ifaces[i]))
-                continue;
+            if (libusb_claim_interface(h, ifaces[i])) continue;
             if (libusb_control_transfer(h, 0x81, 0x0A, 0, (uint16_t)ifaces[i], &alt, 1, CTRL_TIMEOUT_MS) == 1 &&
                 alt != 0)
                 libusb_set_interface_alt_setting(h, ifaces[i], 0);
@@ -585,8 +609,7 @@ static void verify_alternates(elgato_t *dev)
 
 void elgato_close(elgato_t *dev)
 {
-    if (!dev)
-        return;
+    if (!dev) return;
     elgato_audio_stop(dev);
     elgato_stop(dev);
     if (dev->h) {
@@ -602,16 +625,13 @@ void elgato_close(elgato_t *dev)
         }
         libusb_close(dev->h);
 #ifdef _WIN32
-        if (used_streams)
-            verify_alternates(dev);
+        if (used_streams) verify_alternates(dev);
 #else
         (void)used_streams;
 #endif
     }
-    if (dev->ctx)
-        libusb_exit(dev->ctx);
-    if (dev->parser_ready)
-        elgato_parser_free(&dev->parser);
+    if (dev->ctx) libusb_exit(dev->ctx);
+    if (dev->parser_ready) elgato_parser_free(&dev->parser);
     free(dev);
 }
 
@@ -622,7 +642,7 @@ static void *event_thread(void *arg)
 {
     elgato_t *dev = arg;
     while (!__atomic_load_n(&dev->thread_quit, __ATOMIC_ACQUIRE)) {
-        struct timeval tv = { 0, 100000 };
+        struct timeval tv = {0, 100000};
         libusb_handle_events_timeout_completed(dev->ctx, &tv, NULL);
     }
     return NULL;
@@ -637,15 +657,12 @@ static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
         for (int i = 0; i < xfer->num_iso_packets; i++) {
             struct libusb_iso_packet_descriptor *pd = &xfer->iso_packet_desc[i];
             size_t len = pd->actual_length;
-            if (pd->status != LIBUSB_TRANSFER_COMPLETED || !len || len > (size_t)s->psize)
-                continue;
-            if (s->ep == AUDIO_EP)
-                len -= s->align > 0 ? len % (size_t)s->align : 0;
+            if (pd->status != LIBUSB_TRANSFER_COMPLETED || !len || len > (size_t)s->psize) continue;
+            if (s->ep == AUDIO_EP) len -= s->align > 0 ? len % (size_t)s->align : 0;
             memcpy(s->join + n, libusb_get_iso_packet_buffer_simple(xfer, (unsigned)i), len);
             n += len;
         }
-        if (n && running)
-            s->sink(s->owner, s->join, n);
+        if (n && running) s->sink(s->owner, s->join, n);
     } else if (xfer->status != LIBUSB_TRANSFER_CANCELLED) {
         dbg(0, "isochronous transfer on endpoint 0x%02x ended with status %d", s->ep, xfer->status);
     }
@@ -673,8 +690,7 @@ static void stream_stop(elgato_t *dev, iso_stream_t *s)
     }
     __atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_XFERS; i++)
-        if (s->xfers[i])
-            libusb_cancel_transfer(s->xfers[i]);
+        if (s->xfers[i]) libusb_cancel_transfer(s->xfers[i]);
     /* the event thread reaps the cancelled transfers */
     for (int t = 0; t < 2000 && __atomic_load_n(&s->active, __ATOMIC_SEQ_CST) > 0; t++)
         msleep(1);
@@ -683,8 +699,7 @@ static void stream_stop(elgato_t *dev, iso_stream_t *s)
         dbg(0, "timed out waiting for %d transfers on endpoint 0x%02x to cancel", still_active, s->ep);
     } else {
         for (int i = 0; i < NUM_XFERS; i++) {
-            if (s->xfers[i])
-                libusb_free_transfer(s->xfers[i]);
+            if (s->xfers[i]) libusb_free_transfer(s->xfers[i]);
             free(s->bufs[i]);
             s->xfers[i] = NULL;
             s->bufs[i] = NULL;
@@ -701,8 +716,7 @@ static int stream_start(elgato_t *dev, iso_stream_t *s)
 {
     int r = 0;
     s->join = malloc((size_t)s->psize * PACKETS);
-    if (!s->join)
-        return ELGATO_ERR_NO_MEMORY;
+    if (!s->join) return ELGATO_ERR_NO_MEMORY;
     if (!dev->thread_started) {
         __atomic_store_n(&dev->thread_quit, 0, __ATOMIC_RELEASE);
         if (pthread_create(&dev->thread, NULL, event_thread, dev)) {
@@ -729,34 +743,31 @@ static int stream_start(elgato_t *dev, iso_stream_t *s)
             break;
         }
     }
-    if (r)
-        stream_stop(dev, s);
+    if (r) stream_stop(dev, s);
     return r;
 }
 
 static int claim_stream_interface(elgato_t *dev, int iface, int *claimed)
 {
-    if (*claimed)
-        return 0;
+    if (*claimed) return 0;
     int r = libusb_claim_interface(dev->h, iface);
-    if (r)
-        return r;
-    jpush(dev, (journal_t){ J_RELEASE, 0, 0, 0, (uint16_t)iface, 0 });
+    if (r) return r;
+    jpush(dev, (journal_t){J_RELEASE, 0, 0, 0, (uint16_t)iface, 0});
     *claimed = 1;
     return 0;
 }
 
-static void video_sink(elgato_t *dev, const uint8_t *p, size_t len) { elgato_parser_feed(&dev->parser, p, len); }
+static void video_sink(elgato_t *dev, const uint8_t *p, size_t len)
+{
+    elgato_parser_feed(&dev->parser, p, len);
+}
 
 int elgato_start(elgato_t *dev, elgato_frame_cb cb, void *user)
 {
     int r;
-    if (dev->video.running)
-        return 0;
-    if (dev->parser_ready)
-        elgato_parser_free(&dev->parser);
-    if ((r = elgato_parser_init(&dev->parser, cb, user)))
-        return r;
+    if (dev->video.running) return 0;
+    if (dev->parser_ready) elgato_parser_free(&dev->parser);
+    if ((r = elgato_parser_init(&dev->parser, cb, user))) return r;
     dev->parser_ready = 1;
     if ((r = claim_stream_interface(dev, VIDEO_IFACE, &dev->video_claimed))) {
         dbg(0, "cannot claim the video interface: %s", libusb_strerror(r));
@@ -766,28 +777,29 @@ int elgato_start(elgato_t *dev, elgato_frame_cb cb, void *user)
         dbg(0, "cannot select the video alternate setting: %s", libusb_strerror(r));
         return r;
     }
-    if ((r = bridge_or(dev, REG_TRANSPORT, 0x100)) || (r = bridge_or(dev, REG_ENDPOINTS, 0x08)))
-        return r;
-    dev->video = (iso_stream_t){ .owner = dev, .iface = VIDEO_IFACE, .ep = VIDEO_EP, .psize = VIDEO_PACKET,
-                                 .sink = video_sink };
+    if ((r = bridge_or(dev, REG_TRANSPORT, 0x100)) || (r = bridge_or(dev, REG_ENDPOINTS, 0x08))) return r;
+    dev->video =
+        (iso_stream_t){.owner = dev, .iface = VIDEO_IFACE, .ep = VIDEO_EP, .psize = VIDEO_PACKET, .sink = video_sink};
     return stream_start(dev, &dev->video);
 }
 
-void elgato_stop(elgato_t *dev) { stream_stop(dev, &dev->video); }
+void elgato_stop(elgato_t *dev)
+{
+    stream_stop(dev, &dev->video);
+}
 
 /* ---- audio: the line-in's USB audio streaming endpoint, read directly ---- */
 
-/* Samples arrive as the descriptors say (channels, bytes per sample); the callers want 16-bit stereo in the CPU's order. */
+/* Samples arrive as the descriptors say (channels, bytes per sample); the callers want 16-bit stereo in the CPU's
+ * order. */
 static void audio_sink(elgato_t *dev, const uint8_t *p, size_t len)
 {
-    if (!dev->audio_cb)
-        return;
+    if (!dev->audio_cb) return;
     int ch = dev->a_chan, sub = dev->a_sub, frame = ch * sub;
     int16_t s[512];
     while (len >= (size_t)frame) {
         size_t n = len / (size_t)frame;
-        if (n > 256)
-            n = 256;
+        if (n > 256) n = 256;
         for (size_t i = 0; i < n; i++, p += frame) {
             for (int c = 0; c < 2; c++) {
                 const uint8_t *q = p + (c < ch ? c : 0) * sub; /* mono plays on both sides */
@@ -807,33 +819,27 @@ static void audio_format(elgato_t *dev, int *psize, int *rate)
     *psize = AUDIO_PACKET, *rate = 48000;
     dev->a_chan = 2, dev->a_sub = 2, dev->a_bits = 16;
     struct libusb_config_descriptor *cfg = NULL;
-    if (libusb_get_active_config_descriptor(libusb_get_device(dev->h), &cfg) || !cfg)
-        return;
+    if (libusb_get_active_config_descriptor(libusb_get_device(dev->h), &cfg) || !cfg) return;
     for (int i = 0; i < cfg->bNumInterfaces; i++) {
         const struct libusb_interface *itf = &cfg->interface[i];
         for (int a = 0; a < itf->num_altsetting; a++) {
             const struct libusb_interface_descriptor *d = &itf->altsetting[a];
-            if (d->bInterfaceNumber != AUDIO_IFACE || d->bAlternateSetting != AUDIO_ALT)
-                continue;
+            if (d->bInterfaceNumber != AUDIO_IFACE || d->bAlternateSetting != AUDIO_ALT) continue;
             for (int e = 0; e < d->bNumEndpoints; e++) {
                 const struct libusb_endpoint_descriptor *ep = &d->endpoint[e];
-                if (ep->bEndpointAddress != AUDIO_EP)
-                    continue;
+                if (ep->bEndpointAddress != AUDIO_EP) continue;
                 int w = ep->wMaxPacketSize, size = (w & 0x7ff) * (1 + ((w >> 11) & 3));
-                if (size >= 4 && size <= 3 * 1024)
-                    *psize = size;
+                if (size >= 4 && size <= 3 * 1024) *psize = size;
             }
             /* class-specific FORMAT_TYPE_I: channels, bytes and bits per sample, then the sampling rate(s) */
             for (int o = 0; o + 8 < d->extra_length;) {
                 const uint8_t *x = d->extra + o;
-                if (x[0] < 2)
-                    break;
+                if (x[0] < 2) break;
                 if (x[0] >= 8 && x[1] == 0x24 && x[2] == 2 && x[3] == 1) {
                     int ch = x[4], sub = x[5], bits = x[6];
                     if (ch >= 1 && ch <= 8 && sub >= 1 && sub <= 4 && bits >= 8 && bits <= sub * 8) {
                         dev->a_chan = ch, dev->a_sub = sub, dev->a_bits = bits;
-                        if (x[0] >= 11 && (x[8] | x[9] << 8 | x[10] << 16))
-                            *rate = x[8] | x[9] << 8 | x[10] << 16;
+                        if (x[0] >= 11 && (x[8] | x[9] << 8 | x[10] << 16)) *rate = x[8] | x[9] << 8 | x[10] << 16;
                     }
                 }
                 o += x[0];
@@ -849,11 +855,9 @@ static int start_system_audio(elgato_t *dev, elgato_audio_cb cb, void *user, int
     struct libusb_device_descriptor dd;
     char product[128] = "";
     libusb_get_device_descriptor(libusb_get_device(dev->h), &dd);
-    if (dd.iProduct)
-        libusb_get_string_descriptor_ascii(dev->h, dd.iProduct, (unsigned char *)product, sizeof(product));
+    if (dd.iProduct) libusb_get_string_descriptor_ascii(dev->h, dd.iProduct, (unsigned char *)product, sizeof(product));
     dev->sys_audio = sa_input_start(dd.idVendor, dd.idProduct, product, cb, user, rate);
-    if (!dev->sys_audio)
-        return LIBUSB_ERROR_NOT_FOUND;
+    if (!dev->sys_audio) return LIBUSB_ERROR_NOT_FOUND;
     dbg(1, "audio through the system input device (%s) at %d Hz", sa_backend_name(), rate ? *rate : 0);
     return 0;
 }
@@ -861,17 +865,14 @@ static int start_system_audio(elgato_t *dev, elgato_audio_cb cb, void *user, int
 int elgato_audio_start(elgato_t *dev, elgato_audio_cb cb, void *user, int *rate)
 {
     int r;
-    if (dev->audio.running || dev->sys_audio)
-        return 0;
+    if (dev->audio.running || dev->sys_audio) return 0;
     /* Line In selected: never touch the box's own audio interface */
-    if (sa_line_in())
-        return start_system_audio(dev, cb, user, rate);
+    if (sa_line_in()) return start_system_audio(dev, cb, user, rate);
     if ((r = claim_stream_interface(dev, AUDIO_IFACE, &dev->audio_claimed)) ||
         (r = libusb_set_interface_alt_setting(dev->h, AUDIO_IFACE, AUDIO_ALT)) ||
         (r = bridge_or(dev, REG_TRANSPORT, 0x9300)) || (r = bridge_or(dev, REG_ENDPOINTS, 0x0C))) {
         /* The OS audio driver owns the interface: record from its input device instead. */
-        if (start_system_audio(dev, cb, user, rate) == 0)
-            return 0;
+        if (start_system_audio(dev, cb, user, rate) == 0) return 0;
         dbg(0, "cannot open the audio interface: %s", elgato_strerror(r));
         return r;
     }
@@ -881,10 +882,13 @@ int elgato_audio_start(elgato_t *dev, elgato_audio_cb cb, void *user, int *rate)
     audio_format(dev, &psize, &arate);
     dbg(1, "audio endpoint: %d-byte packets, %d Hz, %d channels of %d bits in %d bytes", psize, arate, dev->a_chan,
         dev->a_bits, dev->a_sub);
-    if (rate)
-        *rate = arate;
-    dev->audio = (iso_stream_t){ .owner = dev, .iface = AUDIO_IFACE, .ep = AUDIO_EP, .psize = psize,
-                                 .align = dev->a_chan * dev->a_sub, .sink = audio_sink };
+    if (rate) *rate = arate;
+    dev->audio = (iso_stream_t){.owner = dev,
+                                .iface = AUDIO_IFACE,
+                                .ep = AUDIO_EP,
+                                .psize = psize,
+                                .align = dev->a_chan * dev->a_sub,
+                                .sink = audio_sink};
     return stream_start(dev, &dev->audio);
 }
 
