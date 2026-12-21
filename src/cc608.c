@@ -556,6 +556,7 @@ static void control(cc608_t *c, int field, int b1, int b2)
         if (b2 >= 0x21 && b2 <= 0x23) {
             chan_t *h = cur(c, idx);
             h->col += b2 - 0x20;
+            if (h->col > COLS - 1) h->col = COLS - 1;
         }
         break;
     default:

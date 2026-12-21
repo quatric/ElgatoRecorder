@@ -104,6 +104,14 @@ int main(void)
         y[i] = (uint8_t)(60 + 50 * sinf((float)i * 0.013f) + (i * 7919 % 13));
     CHECK(!cc608_slice(y, 720, out));
 
+    /* tab offsets without end stay on the row: a backspace after them must not write past it */
+    cc608_t *tabs = cc608_new(on_log, NULL);
+    pair(tabs, 0, 0x14, 0x20); /* RCL */
+    for (int i = 0; i < 200000; i++)
+        pair(tabs, 0, 0x17, 0x21 + i % 3);
+    pair(tabs, 0, 0x14, 0x21); /* BS */
+    cc608_free(tabs);
+
     /* pop-on caption on CC1 */
     cc608_t *c = cc608_new(on_log, NULL);
     pair(c, 0, 0x14, 0x20);
