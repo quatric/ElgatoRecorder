@@ -14,6 +14,14 @@ Download the build for your system from the [releases](../../releases).
 - **macOS**: open the app. No driver is needed. Close any other app that has the device open.
 - **Linux**: no driver is needed, and the app takes the device from `cx231xx` and `snd-usb-audio` while it runs. For access without root, copy `99-elgato.rules` to `/etc/udev/rules.d/` and replug the device.
 
+## Upscaling
+
+H.264 recordings can be scaled up to 720p, 1080p, 4K or a custom WIDTHxHEIGHT: the Size list in the Mac window,
+**File ▸ Upscale H.264 Recordings** on Windows and older Macs, the Size button under Advanced on Linux, or
+`--upscale SIZE` with `-x` on the command line. A preset follows the picture's shape (960x720 for 4:3, 1280x720 for
+widescreen); a custom size gets black bars where the shape differs. Upscaled recordings are always deinterlaced.
+4K needs a fast computer. On Linux, type a custom size into `settings.ini` as `upscale=1280x960`.
+
 ## Command line
 
 ```sh
