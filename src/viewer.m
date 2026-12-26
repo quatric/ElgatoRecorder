@@ -258,7 +258,6 @@ static NSSize natural_size(NSView *v)
 static const char *const kPicNames[5] = { "Brightness", "Contrast", "Hue", "Saturation", "Sharpness" };
 static const int kPicDefault[5] = { 128, 128, 128, 128, 0 };
 static NSSlider *g_picSlider[5];
-static volatile float g_volume = 1; /* monitor volume 0..1 */
 
 @implementation Box {
     NSMutableDictionary<NSValue *, NSNumber *> *_gaps;
@@ -487,7 +486,6 @@ static volatile int g_peak[2];
     NSPopUpButton *_inputPopup, *_formatPopup, *_qualityPopup, *_audioPopup;
     NSComboBox *_stopAfterPopup;
     int _stopAfterMin; /* minutes, 0 = no limit */
-    NSSlider *_volumeSlider;
     NSButton *_deintCheck, *_wideCheck, *_previewCheck, *_monitorCheck, *_recordButton, *_folderButton;
     Box *_bar;
     NSTextField *_timeLabel, *_statusLabel;
@@ -625,8 +623,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     pthread_mutex_init(&_ccLock, NULL);
     _ccPending = [NSMutableArray new];
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    [ud registerDefaults:@{ @"input" : @0, @"deinterlace" : @YES, @"widescreen" : @NO, @"preview" : @YES, @"quality" : @4, @"monitor" : @YES, @"volume" : @1.0, @"audioSource" : @0, @"format" : @0, @"line21" : @NO, @"captions" : @NO, @"rightClickSnapshot" : @YES }];
-    g_volume = [ud floatForKey:@"volume"];
+    [ud registerDefaults:@{ @"input" : @0, @"deinterlace" : @YES, @"widescreen" : @NO, @"preview" : @YES, @"quality" : @4, @"monitor" : @YES, @"audioSource" : @0, @"format" : @0, @"line21" : @NO, @"captions" : @NO, @"rightClickSnapshot" : @YES }];
     NSString *folder = [ud stringForKey:@"folder"];
     _folder = folder ? [NSURL fileURLWithPath:folder]
                      : [NSFileManager.defaultManager URLsForDirectory:NSMoviesDirectory
@@ -824,8 +821,6 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     _monitorCheck.state = [NSUserDefaults.standardUserDefaults boolForKey:@"monitor"] ? NSControlStateValueOn
                                                                                       : NSControlStateValueOff;
 
-    _volumeSlider = [NSSlider sliderWithValue:g_volume minValue:0 maxValue:1 target:self action:@selector(volumeChanged:)];
-    [_volumeSlider.widthAnchor constraintEqualToConstant:80].active = YES;
 
     _statusLabel = make_label(@"");
     _statusLabel.textColor = label_color(YES);
@@ -867,7 +862,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     Box *rowOpt = stack(@[ _deintCheck, _wideCheck, _previewCheck ]);
     rowOpt.spacing = 16;
 
-    Box *row2 = stack(@[ _recordButton, _timeLabel, meters, _monitorCheck, _volumeSlider, _statusLabel ]);
+    Box *row2 = stack(@[ _recordButton, _timeLabel, meters, _monitorCheck, _statusLabel ]);
     row2.flexible = _statusLabel;
     row2.spacing = 16;
 
@@ -1281,16 +1276,8 @@ static int custom_kbps(BOOL h264)
     BOOL on = _monitorCheck.state == NSControlStateValueOn;
     __atomic_store_n(&g_monitor, on ? 1 : 0, __ATOMIC_RELEASE);
     if (@available(macOS 10.15, *))
-        ((AVAudioEngine *)_engine).mainMixerNode.outputVolume = on ? g_volume : 0;
+        ((AVAudioEngine *)_engine).mainMixerNode.outputVolume = on ? 1.0f : 0;
     [NSUserDefaults.standardUserDefaults setBool:on forKey:@"monitor"];
-}
-
-- (void)volumeChanged:(id)sender
-{
-    g_volume = _volumeSlider.floatValue;
-    if (@available(macOS 10.15, *))
-        ((AVAudioEngine *)_engine).mainMixerNode.outputVolume = g_monitor ? g_volume : 0;
-    [NSUserDefaults.standardUserDefaults setFloat:g_volume forKey:@"volume"];
 }
 
 - (void)chooseFolder:(id)sender
@@ -1548,7 +1535,7 @@ static OSStatus output_unit_render(void *ref, AudioUnitRenderActionFlags *flags,
                                    UInt32 bus, UInt32 n, AudioBufferList *abl)
 {
     (void)ref, (void)ts, (void)bus;
-    float gain = __atomic_load_n(&g_monitor, __ATOMIC_ACQUIRE) ? g_volume : 0.0f;
+    float gain = __atomic_load_n(&g_monitor, __ATOMIC_ACQUIRE) ? 1.0f : 0.0f;
     if (!ring_render(abl->mBuffers[0].mData, abl->mBuffers[1].mData, n, gain))
         *flags |= kAudioUnitRenderAction_OutputIsSilence;
     return noErr;
@@ -1622,7 +1609,7 @@ static OSStatus output_unit_render(void *ref, AudioUnitRenderActionFlags *flags,
 #pragma clang diagnostic ignored "-Wdeprecated-declarations" /* the error: variant needs macOS 27 */
         [_engine connect:src to:((AVAudioEngine *)_engine).mainMixerNode format:fmt];
 #pragma clang diagnostic pop
-        ((AVAudioEngine *)_engine).mainMixerNode.outputVolume = g_monitor ? g_volume : 0;
+        ((AVAudioEngine *)_engine).mainMixerNode.outputVolume = g_monitor ? 1.0f : 0;
         if (![_engine startAndReturnError:&err])
             [self setStatus:[@"Audio output: " stringByAppendingString:err.localizedDescription]];
         return;
