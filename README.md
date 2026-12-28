@@ -14,6 +14,13 @@ Download the build for your system from the [releases](../../releases).
 - **macOS**: open the app. No driver is needed. Close any other app that has the device open.
 - **Linux**: no driver is needed, and the app takes the device from `cx231xx` and `snd-usb-audio` while it runs. For access without root, copy `99-elgato.rules` to `/etc/udev/rules.d/` and replug the device.
 
+## Picture position
+
+**Picture Position** (Advanced menu) knocks the picture up, down, left or right when a tape sits off-centre:
+⌘⌥ and the arrow keys on macOS (⌘⌥0 centres), Ctrl+Shift+arrows on Windows and Ctrl+arrows on Linux
+(Ctrl+0 centres). Recordings, preview and snapshots move together, and the setting is remembered. The command
+line recorder takes `--shift X,Y`.
+
 ## Command line
 
 ```sh
